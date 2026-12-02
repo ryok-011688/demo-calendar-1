@@ -680,6 +680,76 @@
     color: #fff;
   }
 
+  .category-filter {
+    display: flex;
+    flex: none;
+    gap: 6px;
+    min-width: 0;
+    overflow-x: auto;
+    margin-bottom: 6px;
+    padding: 2px;
+  }
+
+  .category-filter-btn {
+    display: inline-flex;
+    flex: none;
+    align-items: center;
+    gap: 6px;
+    padding: 4px 10px;
+    border: 1px solid var(--border);
+    border-radius: 6px;
+    background: var(--card-bg);
+    color: var(--text);
+    font-size: 0.8rem;
+    white-space: nowrap;
+    cursor: pointer;
+  }
+
+  .category-filter-btn[aria-pressed="true"] {
+    background: var(--accent);
+    border-color: var(--accent);
+    color: var(--bg);
+  }
+
+  .category-filter-dot {
+    width: 10px;
+    height: 10px;
+    border: 1px solid var(--text);
+    border-radius: 50%;
+  }
+
+  .category-settings-row {
+    display: grid;
+    grid-template-columns: minmax(0, 1fr) auto auto;
+    align-items: center;
+    gap: 8px;
+    margin-bottom: 8px;
+  }
+
+  #task-category-select,
+  .category-settings-row input {
+    min-width: 0;
+    max-width: 100%;
+    height: 44px;
+    padding: 0 10px;
+    border: 1px solid var(--border);
+    border-radius: 8px;
+    background: var(--bg);
+    color: var(--text);
+    font: inherit;
+    color-scheme: dark;
+  }
+
+  .category-settings-row input[type="color"] {
+    width: 44px;
+    padding: 2px;
+    cursor: pointer;
+  }
+
+  #category-settings-error {
+    color: var(--danger-hover);
+  }
+
   .weekday-row {
     display: grid;
     grid-template-columns: repeat(7, 1fr);
@@ -1692,6 +1762,7 @@
         <div class="header-settings-menu" id="header-settings-menu" hidden>
           <button type="button" class="bg-settings-menu-item" id="open-bg-photo-dialog-btn">背景設定</button>
           <button type="button" class="bg-settings-menu-item" id="weekday-settings-btn">曜日設定</button>
+          <button type="button" class="bg-settings-menu-item" id="category-settings-btn">カテゴリ設定</button>
           <button type="button" class="bg-settings-menu-item" id="open-read-other-calendar-btn">他のカレンダー情報を読み取る</button>
           <button type="button" class="bg-settings-menu-item" id="auth-sign-in-btn" hidden>Googleでログイン</button>
           <div class="auth-status" id="auth-status" hidden></div>
@@ -1726,6 +1797,7 @@
             <button type="button" class="view-mode-btn" data-mode="week">週</button>
             <button type="button" class="view-mode-btn" data-mode="day">日</button>
           </div>
+          <div class="category-filter" id="category-filter" role="group" aria-label="カテゴリで絞り込む"></div>
           <div class="weekday-row" id="weekday-row"></div>
           <div class="calendar-grid" id="calendar-grid"></div>
         </div>
@@ -1895,6 +1967,19 @@
     </div>
   </dialog>
 
+  <dialog id="category-settings-dialog" class="add-task-dialog" aria-labelledby="category-settings-title">
+    <h2 class="panel-title" id="category-settings-title">カテゴリ設定</h2>
+    <form id="category-settings-form">
+      <div id="category-settings-rows"></div>
+      <button type="button" id="category-settings-add-btn" class="edit-cancel-btn">＋ カテゴリを追加</button>
+      <p id="category-settings-error" role="alert" hidden></p>
+      <div class="dialog-actions">
+        <button type="button" id="category-settings-cancel-btn" class="edit-cancel-btn">キャンセル</button>
+        <button type="submit" id="category-settings-save-btn" class="edit-save-btn">保存</button>
+      </div>
+    </form>
+  </dialog>
+
   <dialog id="add-task-dialog" class="add-task-dialog">
     <h2 class="panel-title" id="add-task-dialog-title">➕ タスク追加</h2>
     <div class="field-group field-group-wide">
@@ -1913,6 +1998,12 @@
       <div class="field-group">
         <label class="field-label" for="task-color-input">🎨 色分け</label>
         <input type="color" id="task-color-input" value="#6c8cff" title="タスクの色">
+      </div>
+      <div class="field-group">
+        <label class="field-label" for="task-category-select">🏷 カテゴリ</label>
+        <select id="task-category-select">
+          <option value="">未分類</option>
+        </select>
       </div>
     </div>
     <div class="field-group field-group-wide">
@@ -2021,21 +2112,34 @@
   const LOCAL_BG_KEY = calendarId === null ? null : 'calendarBgImage:' + calendarId;
   const LOCAL_BG_FIT_KEY = calendarId === null ? null : 'calendarBgFit:' + calendarId;
   const LOCAL_SETTINGS_KEY = calendarId === null ? null : 'calendarSettings:' + calendarId;
+  const CATEGORY_FILTER_KEY = calendarId === null ? null : 'categoryFilter:' + calendarId;
+  const MAX_CATEGORIES = 20;
+  const CATEGORY_COLOR_PATTERN = /^#[0-9a-fA-F]{6}$/;
+  const CATEGORY_ID_PATTERN = /^(?:c[0-9a-f]{8}|work|family|private)$/;
 
   let tasks = [];
   let db = null;
   let tasksCollection = null;
   let settingsDocRef = null;
   let calendarSettingsDocRef = null;
+  let localStoreReady = false;
   const DEFAULT_CALENDAR_SETTINGS = {
     weekStart: 0,
     weekdayColor: false,
     weekdayBg: false,
     weekdayEnglish: false,
     showRokuyo: true,
-    headerColor: '#6c8cff'
+    headerColor: '#6c8cff',
+    categories: [
+      { id: 'work', name: '仕事', color: '#4f7cff' },
+      { id: 'family', name: '家族', color: '#ff8a65' },
+      { id: 'private', name: 'プライベート', color: '#66bb6a' }
+    ]
   };
   let calendarSettings = Object.assign({}, DEFAULT_CALENDAR_SETTINGS);
+  let savedCategoryFilter = loadCategoryFilter();
+  let selectedCategories = new Set();
+  let categorySettingsSnapshot;
 
   const today = new Date();
   let viewYear = today.getFullYear();
@@ -2043,12 +2147,15 @@
   let selectedDate = todayStr();
   let viewMode = 'month'; // 'month' | 'week' | 'day'
   let editingTaskId = null;
+  let editingTaskCategoryId;
+  let taskCategoryChanged = false;
 
   const taskInput = document.getElementById('task-input');
   const taskDateInput = document.getElementById('task-date-input');
   const taskTimeInput = document.getElementById('task-time-input');
   const taskDetailInput = document.getElementById('task-detail-input');
   const taskColorInput = document.getElementById('task-color-input');
+  const taskCategorySelect = document.getElementById('task-category-select');
   const taskRepeatSelect = document.getElementById('task-repeat-select');
   const taskRepeatMonthday = document.getElementById('task-repeat-monthday');
   const taskRepeatInterval = document.getElementById('task-repeat-interval');
@@ -2072,6 +2179,7 @@
   const nextMonthBtn = document.getElementById('next-month-btn');
   const todayBtn = document.getElementById('today-btn');
   const viewModeToggle = document.getElementById('view-mode-toggle');
+  const categoryFilter = document.getElementById('category-filter');
   const filterLabel = document.getElementById('filter-label');
   const calendarBg = document.getElementById('calendar-bg');
   const calendarBgInput = document.getElementById('calendar-bg-input');
@@ -2126,6 +2234,14 @@
   const weekdaySettingsBtn = document.getElementById('weekday-settings-btn');
   const weekdaySettingsDialog = document.getElementById('weekday-settings-dialog');
   const weekdaySettingsCloseBtn = document.getElementById('weekday-settings-close-btn');
+  const categorySettingsBtn = document.getElementById('category-settings-btn');
+  const categorySettingsDialog = document.getElementById('category-settings-dialog');
+  const categorySettingsForm = document.getElementById('category-settings-form');
+  const categorySettingsRows = document.getElementById('category-settings-rows');
+  const categorySettingsAddBtn = document.getElementById('category-settings-add-btn');
+  const categorySettingsError = document.getElementById('category-settings-error');
+  const categorySettingsSaveBtn = document.getElementById('category-settings-save-btn');
+  const categorySettingsCancelBtn = document.getElementById('category-settings-cancel-btn');
   const weekStartSelect = document.getElementById('week-start-select');
   const weekdayColorToggle = document.getElementById('weekday-color-toggle');
   const weekdayBgToggle = document.getElementById('weekday-bg-toggle');
@@ -2153,6 +2269,11 @@
   function renderAll() {
     renderCalendar();
     renderTasks();
+    if (dayActionDialog.open) {
+      const dayTasks = tasks.filter(t => taskOccursOnDate(t, dayActionDate) && isTaskVisibleByCategory(t));
+      dayActionEditBtn.hidden = dayTasks.length === 0;
+      if (!dayActionTaskPicker.hidden) renderDayActionTaskPicker(dayTasks);
+    }
   }
 
   function persistLocal() {
@@ -2339,6 +2460,8 @@
       tasksCollection = db.collection('calendars/' + calendarId + '/tasks');
       settingsDocRef = db.doc('calendars/' + calendarId + '/settings/calendarBg');
       calendarSettingsDocRef = db.doc('calendars/' + calendarId + '/settings/calendarDisplay');
+    } else {
+      localStoreReady = true;
     }
   }
 
@@ -2367,9 +2490,15 @@
     clearTimeout(bgFitSyncTimer);
     bgFitSyncTimer = null;
     pendingBgFit = null;
+    calendarSettings = Object.assign({}, calendarSettings, {
+      categories: DEFAULT_CALENDAR_SETTINGS.categories.map(category => Object.assign({}, category))
+    });
+    applyCategorySettingsToInputs();
+    categorySettingsRows.replaceChildren();
+    categorySettingsSnapshot = undefined;
 
     for (const dialog of [addTaskDialog, dayActionDialog, moveCopyDialog, bgPhotoSettingsDialog,
-      bgFitDialog, weekdaySettingsDialog]) {
+      bgFitDialog, weekdaySettingsDialog, categorySettingsDialog]) {
       if (dialog.open) dialog.close();
     }
     cancelTouchDrag(taskList.querySelector('.dragging-source'));
@@ -2474,10 +2603,12 @@
       // ドキュメントが一度も存在しない場合は、端末ローカルの設定をそのまま残す
       if (snap.exists) {
         calendarSettings = Object.assign({}, DEFAULT_CALENDAR_SETTINGS, snap.data());
+        calendarSettings.categories = normalizeCategories(calendarSettings.categories);
         applyCalendarSettingsToInputs();
+        if (!snap.metadata.fromCache && !snap.metadata.hasPendingWrites) pruneCategoryFilter();
         applyHeaderColor();
         renderWeekdayRow();
-        renderCalendar();
+        renderAll();
       }
     }, '曜日設定の同期エラー:');
 
@@ -3372,6 +3503,7 @@
   if (savedCalendarSettings) {
     try {
       calendarSettings = Object.assign({}, calendarSettings, JSON.parse(savedCalendarSettings));
+      calendarSettings.categories = normalizeCategories(calendarSettings.categories);
     } catch (err) {
       console.warn('曜日設定の読み込みに失敗しました', err);
     }
@@ -3380,6 +3512,110 @@
   const WEEKDAY_NAMES_JA = ['日', '月', '火', '水', '木', '金', '土'];
   const WEEKDAY_NAMES_EN = ['Sun', 'Mon', 'Tue', 'Wed', 'Thu', 'Fri', 'Sat'];
 
+  function isValidCategoryName(name) {
+    return name.length > 0 && [...name].length <= 20;
+  }
+
+  function normalizeCategories(value) {
+    if (!Array.isArray(value)) return [];
+    const categories = [];
+    const ids = new Set();
+    const names = new Set();
+    for (const category of value) {
+      if (typeof category?.id !== 'string' || !CATEGORY_ID_PATTERN.test(category.id)
+        || typeof category.name !== 'string' || typeof category.color !== 'string'
+        || !CATEGORY_COLOR_PATTERN.test(category.color)) continue;
+      const name = category.name.trim();
+      if (!isValidCategoryName(name) || ids.has(category.id) || names.has(name)) continue;
+      categories.push({ id: category.id, name, color: category.color });
+      ids.add(category.id);
+      names.add(name);
+      if (categories.length === MAX_CATEGORIES) break;
+    }
+    return categories;
+  }
+
+  function loadCategoryFilter() {
+    if (CATEGORY_FILTER_KEY === null) return new Set();
+    try {
+      const saved = JSON.parse(localStorage.getItem(CATEGORY_FILTER_KEY));
+      if (Array.isArray(saved)) return new Set(saved);
+    } catch (err) {
+      console.warn('カテゴリの絞り込みを読み込めませんでした', err);
+    }
+    return new Set();
+  }
+
+  function saveCategoryFilter() {
+    if (CATEGORY_FILTER_KEY === null) return;
+    savedCategoryFilter = new Set(selectedCategories);
+    try {
+      localStorage.setItem(CATEGORY_FILTER_KEY, JSON.stringify([...savedCategoryFilter]));
+    } catch (err) {
+      console.warn('カテゴリの絞り込みを保存できませんでした', err);
+    }
+  }
+
+  function pruneCategoryFilter() {
+    if (savedCategoryFilter.size !== selectedCategories.size) saveCategoryFilter();
+  }
+
+  function findCategory(id) {
+    return calendarSettings.categories.find(category => category.id === id);
+  }
+
+  function isTaskVisibleByCategory(task) {
+    return selectedCategories.size === 0 || selectedCategories.has(findCategory(task.categoryId)?.id || '');
+  }
+
+  function updateCategoryFilterButtons() {
+    for (const button of categoryFilter.children) {
+      const id = button.dataset.categoryId;
+      button.setAttribute('aria-pressed', id === undefined ? selectedCategories.size === 0 : selectedCategories.has(id));
+    }
+  }
+
+  function renderCategoryFilter() {
+    categoryFilter.replaceChildren();
+    function appendButton(name, id, color) {
+      const button = document.createElement('button');
+      button.type = 'button';
+      button.className = 'category-filter-btn';
+      if (id !== undefined) button.dataset.categoryId = id;
+      const label = document.createElement('span');
+      label.textContent = name;
+      if (color) {
+        const dot = document.createElement('span');
+        dot.className = 'category-filter-dot';
+        dot.style.backgroundColor = color;
+        button.appendChild(dot);
+      }
+      button.appendChild(label);
+      categoryFilter.appendChild(button);
+    }
+    appendButton('すべて');
+    calendarSettings.categories.forEach(({ id, name, color }) => appendButton(name, id, color));
+    appendButton('未分類', '');
+    updateCategoryFilterButtons();
+  }
+
+  function applyCategorySettingsToInputs() {
+    if (calendarId === null) return;
+    // 初回の同期までは、端末に保存されたカスタムカテゴリの選択を消さない。
+    selectedCategories = new Set([...savedCategoryFilter].filter(id => id === '' || findCategory(id)));
+    renderCategoryFilter();
+
+    const selectedId = taskCategorySelect.value;
+    taskCategorySelect.replaceChildren();
+    for (const { id, name } of [{ id: '', name: '未分類' }, ...calendarSettings.categories]) {
+      const option = document.createElement('option');
+      option.value = id;
+      option.textContent = name;
+      taskCategorySelect.appendChild(option);
+    }
+    taskCategorySelect.value = findCategory(selectedId)?.id || '';
+  }
+
   function applyCalendarSettingsToInputs() {
     weekStartSelect.value = String(calendarSettings.weekStart);
     weekdayColorToggle.checked = calendarSettings.weekdayColor;
@@ -3387,6 +3623,7 @@
     weekdayEnglishToggle.checked = calendarSettings.weekdayEnglish;
     rokuyoToggle.checked = calendarSettings.showRokuyo;
     headerColorInput.value = calendarSettings.headerColor;
+    applyCategorySettingsToInputs();
   }
 
   function applyHeaderColor() {
@@ -3499,24 +3736,39 @@
   async function updateCalendarSettings(patch) {
     if (!canWriteCalendarData()) {
       applyCalendarSettingsToInputs();
-      return;
+      return false;
     }
-    calendarSettings = Object.assign({}, calendarSettings, patch);
+    const changesCategories = 'categories' in patch;
+    const previousSettings = calendarSettings;
+    const nextSettings = Object.assign({}, calendarSettings, patch);
+    if (changesCategories && !calendarSettingsDocRef) {
+      localStorage.setItem(LOCAL_SETTINGS_KEY, JSON.stringify(nextSettings));
+    }
+    calendarSettings = nextSettings;
     applyCalendarSettingsToInputs();
     applyHeaderColor();
     renderWeekdayRow();
-    renderCalendar();
+    if (changesCategories) renderAll();
+    else renderCalendar();
 
     if (calendarSettingsDocRef) {
       try {
-        await calendarSettingsDocRef.set(calendarSettings);
+        await calendarSettingsDocRef.set(nextSettings);
       } catch (err) {
         console.warn('曜日設定の同期に失敗しました', err);
         handleCalendarWriteError(err);
+        if (changesCategories && calendarSettings === nextSettings) {
+          calendarSettings = previousSettings;
+          applyCategorySettingsToInputs();
+          renderAll();
+        }
+        return false;
       }
-    } else {
+    } else if (!changesCategories) {
       localStorage.setItem(LOCAL_SETTINGS_KEY, JSON.stringify(calendarSettings));
     }
+    if (changesCategories && !calendarAccessDenied && !calendarAccessPending) pruneCategoryFilter();
+    return true;
   }
 
   function buildDayCellTaskChip(t) {
@@ -3600,7 +3852,7 @@
       cell.appendChild(holidayLabel);
     }
 
-    const dayTasks = tasks.filter(t => taskOccursOnDate(t, dateStr));
+    const dayTasks = tasks.filter(t => taskOccursOnDate(t, dateStr) && isTaskVisibleByCategory(t));
     if (dayTasks.length > 0) {
       const taskListEl = document.createElement('div');
       taskListEl.className = 'day-cell-tasks';
@@ -3677,7 +3929,7 @@
       cell.appendChild(holidayLabel);
     }
 
-    const dayTasks = tasks.filter(t => taskOccursOnDate(t, dateStr));
+    const dayTasks = tasks.filter(t => taskOccursOnDate(t, dateStr) && isTaskVisibleByCategory(t));
     // 時刻順に並べる（時刻未設定のものは先頭に）
     const sortedTasks = dayTasks.slice().sort((a, b) => {
       if (!a.time && !b.time) return 0;
@@ -3728,7 +3980,7 @@
   function renderTasks() {
     taskList.innerHTML = '';
 
-    const visibleTasks = tasks.filter(t => taskOccursOnDate(t, selectedDate));
+    const visibleTasks = tasks.filter(t => taskOccursOnDate(t, selectedDate) && isTaskVisibleByCategory(t));
 
     filterLabel.textContent = `${selectedDate} の予定`;
 
@@ -3743,6 +3995,7 @@
     visibleTasks.forEach(task => {
       const li = document.createElement('li');
       li.dataset.id = task.id;
+      li.title = findCategory(task.categoryId)?.name || '未分類';
 
       const row = document.createElement('div');
       row.className = 'task-row';
@@ -3879,6 +4132,9 @@
       color: taskColorInput.value,
       repeat: buildRepeatFromInputs()
     };
+    const categoryId = editingTaskId !== null && !taskCategoryChanged
+      ? editingTaskCategoryId : (taskCategorySelect.value || null);
+    if (categoryId !== undefined) data.categoryId = categoryId;
 
     const saved = editingTaskId !== null
       ? await patchTask(editingTaskId, data)
@@ -3919,14 +4175,16 @@
   function openEditTaskDialog(task) {
     if (!canWriteCalendarData()) return;
     editingTaskId = task.id;
+    editingTaskCategoryId = task.categoryId;
+    taskCategoryChanged = false;
     taskInput.value = task.text;
     taskDateInput.value = task.date || '';
     taskTimeInput.value = task.time || '';
     taskColorInput.value = task.color || '#6c8cff';
+    taskCategorySelect.value = findCategory(task.categoryId)?.id || '';
     taskDetailInput.value = task.detail || '';
     applyRepeatToInputs(task.repeat);
-    // 編集時は元の色を自動上書きしない
-    colorManuallySet = true;
+    colorManuallySet = false;
 
     addTaskDialogTitle.textContent = '✏️ 予定を編集';
     addBtn.textContent = '💾 保存';
@@ -3982,6 +4240,8 @@
     addTaskDialogTitle.textContent = '➕ タスク追加';
     addBtn.textContent = '＋ 追加';
     taskDateInput.value = dateStr;
+    taskCategorySelect.value = selectedCategories.size === 1 ? [...selectedCategories][0] : '';
+    applyTaskCategoryColor();
     if (!addTaskDialog.open) {
       addTaskDialog.showModal();
     }
@@ -3995,7 +4255,7 @@
     dayActionDialogTitle.textContent = `📅 ${dateStr} の操作`;
     dayActionTaskPicker.hidden = true;
     dayActionTaskPicker.innerHTML = '';
-    dayActionEditBtn.hidden = tasks.filter(t => taskOccursOnDate(t, dateStr)).length === 0;
+    dayActionEditBtn.hidden = !tasks.some(t => taskOccursOnDate(t, dateStr) && isTaskVisibleByCategory(t));
 
     if (!dayActionDialog.open) {
       dayActionDialog.showModal();
@@ -4004,6 +4264,28 @@
 
   taskColorInput.addEventListener('input', () => {
     colorManuallySet = true;
+  });
+
+  function applyTaskCategoryColor() {
+    const category = findCategory(taskCategorySelect.value);
+    if (category && !colorManuallySet) taskColorInput.value = category.color;
+  }
+
+  taskCategorySelect.addEventListener('change', () => {
+    taskCategoryChanged = true;
+    applyTaskCategoryColor();
+  });
+
+  categoryFilter.addEventListener('click', (e) => {
+    const button = e.target.closest('.category-filter-btn');
+    if (!button) return;
+    const id = button.dataset.categoryId;
+    if (id === undefined) selectedCategories.clear();
+    else if (selectedCategories.has(id)) selectedCategories.delete(id);
+    else selectedCategories.add(id);
+    saveCategoryFilter();
+    updateCategoryFilterButtons();
+    renderAll();
   });
 
   taskInput.addEventListener('input', () => {
@@ -4143,6 +4425,7 @@
           time: original.time || null,
           detail: original.detail || null,
           color: original.color || '#6c8cff',
+          categoryId: original.categoryId || null,
           repeat: original.repeat || null
         });
       }
@@ -4172,13 +4455,17 @@
   });
 
   dayActionEditBtn.addEventListener('click', () => {
-    const dayTasks = tasks.filter(t => taskOccursOnDate(t, dayActionDate));
+    const dayTasks = tasks.filter(t => taskOccursOnDate(t, dayActionDate) && isTaskVisibleByCategory(t));
     if (dayTasks.length === 1) {
       dayActionDialog.close();
       openEditTaskDialog(dayTasks[0]);
       return;
     }
 
+    renderDayActionTaskPicker(dayTasks);
+  });
+
+  function renderDayActionTaskPicker(dayTasks) {
     dayActionTaskPicker.innerHTML = '';
     dayTasks.forEach(t => {
       const btn = document.createElement('button');
@@ -4192,8 +4479,8 @@
       });
       dayActionTaskPicker.appendChild(btn);
     });
-    dayActionTaskPicker.hidden = false;
-  });
+    dayActionTaskPicker.hidden = dayTasks.length === 0;
+  }
 
   dayActionCancelBtn.addEventListener('click', () => {
     dayActionDialog.close();
@@ -4795,6 +5082,129 @@
 
   headerColorInput.addEventListener('change', () => {
     updateCalendarSettings({ headerColor: headerColorInput.value });
+  });
+
+  function showCategorySettingsError(message) {
+    categorySettingsError.textContent = message;
+    categorySettingsError.hidden = !message;
+  }
+
+  function appendCategorySettingsRow({ id, name, color }) {
+    const row = document.createElement('div');
+    row.className = 'category-settings-row';
+    row.dataset.categoryId = id;
+
+    const nameInput = document.createElement('input');
+    nameInput.type = 'text';
+    nameInput.value = name;
+    nameInput.setAttribute('aria-label', 'カテゴリ名');
+    const colorInput = document.createElement('input');
+    colorInput.type = 'color';
+    colorInput.value = color;
+    colorInput.setAttribute('aria-label', 'カテゴリの色');
+    const deleteBtn = document.createElement('button');
+    deleteBtn.type = 'button';
+    deleteBtn.className = 'edit-cancel-btn';
+    deleteBtn.textContent = '削除';
+    deleteBtn.addEventListener('click', () => {
+      if (!confirm('このカテゴリの予定は未分類として表示されます。')) return;
+      row.remove();
+      categorySettingsAddBtn.disabled = false;
+      showCategorySettingsError('');
+    });
+
+    row.append(nameInput, colorInput, deleteBtn);
+    categorySettingsRows.appendChild(row);
+    categorySettingsAddBtn.disabled = categorySettingsRows.children.length >= MAX_CATEGORIES;
+    return nameInput;
+  }
+
+  categorySettingsBtn.addEventListener('click', () => {
+    headerSettingsMenu.hidden = true;
+    if (!canWriteCalendarData() || categorySettingsSaveBtn.disabled) return;
+    categorySettingsSnapshot = JSON.stringify(calendarSettings.categories);
+    categorySettingsRows.replaceChildren();
+    categorySettingsAddBtn.disabled = false;
+    calendarSettings.categories.forEach(appendCategorySettingsRow);
+    showCategorySettingsError('');
+    categorySettingsDialog.showModal();
+  });
+
+  categorySettingsAddBtn.addEventListener('click', () => {
+    if (categorySettingsRows.children.length >= MAX_CATEGORIES) return;
+    const usedIds = new Set(calendarSettings.categories.map(category => category.id));
+    for (const row of categorySettingsRows.children) usedIds.add(row.dataset.categoryId);
+    let id;
+    do {
+      const number = crypto.getRandomValues(new Uint32Array(1))[0];
+      id = 'c' + number.toString(16).padStart(8, '0');
+    } while (usedIds.has(id));
+    appendCategorySettingsRow({ id, name: '', color: DEFAULT_CALENDAR_SETTINGS.headerColor }).focus();
+    showCategorySettingsError('');
+  });
+
+  categorySettingsCancelBtn.addEventListener('click', () => {
+    categorySettingsDialog.close();
+  });
+
+  categorySettingsDialog.addEventListener('click', (e) => {
+    if (e.target === categorySettingsDialog) categorySettingsDialog.close();
+  });
+
+  categorySettingsForm.addEventListener('submit', async (e) => {
+    e.preventDefault();
+    if (!canWriteCalendarData() || categorySettingsSaveBtn.disabled) return;
+    if (!calendarSettingsDocRef && !localStoreReady) {
+      showCategorySettingsError('接続を準備中です。少し待ってからもう一度お試しください。');
+      return;
+    }
+    if (categorySettingsSnapshot !== JSON.stringify(calendarSettings.categories)) {
+      showCategorySettingsError('他の端末でカテゴリが変更されました。いったん閉じて開き直してください。');
+      return;
+    }
+    const categories = [];
+    const names = new Set();
+    if (categorySettingsRows.children.length > MAX_CATEGORIES) {
+      showCategorySettingsError('カテゴリは20件まで保存できます。');
+      return;
+    }
+    for (const row of categorySettingsRows.children) {
+      const [nameInput, colorInput] = row.children;
+      const name = nameInput.value.trim();
+      if (!isValidCategoryName(name)) {
+        showCategorySettingsError('カテゴリ名は1〜20文字で入力してください。');
+        nameInput.focus();
+        return;
+      }
+      if (names.has(name)) {
+        showCategorySettingsError('同じ名前のカテゴリは保存できません。');
+        nameInput.focus();
+        return;
+      }
+      if (!CATEGORY_COLOR_PATTERN.test(colorInput.value)) {
+        showCategorySettingsError('カテゴリの色を選び直してください。');
+        colorInput.focus();
+        return;
+      }
+      names.add(name);
+      categories.push({ id: row.dataset.categoryId, name, color: colorInput.value });
+    }
+
+    showCategorySettingsError('');
+    categorySettingsSaveBtn.disabled = true;
+    categorySettingsRows.inert = true;
+    categorySettingsAddBtn.disabled = true;
+    try {
+      if (await updateCalendarSettings({ categories })) categorySettingsDialog.close();
+      else showCategorySettingsError('カテゴリ設定を保存できませんでした。');
+    } catch (err) {
+      console.warn('カテゴリ設定の保存に失敗しました', err);
+      showCategorySettingsError('カテゴリ設定を保存できませんでした。');
+    } finally {
+      categorySettingsSaveBtn.disabled = false;
+      categorySettingsRows.inert = false;
+      categorySettingsAddBtn.disabled = categorySettingsRows.children.length >= MAX_CATEGORIES;
+    }
   });
 
   // FirestoreはドキュメントごとにDB側のサイズ上限がある（約1MB）。
