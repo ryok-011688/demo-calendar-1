@@ -1,0 +1,144 @@
+// 未登録カレンダーはユーザー決定により意図的に開放している。別フェーズで見直す。
+rules_version = '2';
+service cloud.firestore {
+  match /databases/{database}/documents {
+    function signedIn() {
+      return request.auth != null;
+    }
+
+    function parentPath(cid) {
+      return /databases/$(database)/documents/calendars/$(cid);
+    }
+
+    function invitePath(cid, inviteId) {
+      return /databases/$(database)/documents/calendars/$(cid)/invites/$(inviteId);
+    }
+
+    function isRegistered(cid) {
+      return exists(parentPath(cid));
+    }
+
+    function isMember(cid) {
+      return signedIn() && request.auth.uid in get(parentPath(cid)).data.memberUids;
+    }
+
+    function validMemberProfile(member, role) {
+      return member.role == role
+        && member.displayName is string
+        && member.displayName.size() <= 100
+        && member.joinedAt == request.time;
+    }
+
+    function validInviteId(inviteId) {
+      return inviteId is string && inviteId.matches('^[0-9a-f]{32}$');
+    }
+
+    function createsOwnerCalendar() {
+      let uid = request.auth.uid;
+      let data = request.resource.data;
+      return data.keys().hasOnly(['schemaVersion', 'ownerUid', 'memberUids', 'members', 'createdAt'])
+        && data.schemaVersion == 1
+        && data.ownerUid == uid
+        && data.memberUids == [uid]
+        && data.members.keys().hasOnly([uid])
+        && data.members[uid].keys().hasOnly(['role', 'displayName', 'joinedAt'])
+        && validMemberProfile(data.members[uid], 'owner')
+        && data.createdAt == request.time;
+    }
+
+    function removesMember() {
+      let before = resource.data;
+      let after = request.resource.data;
+      let removed = before.memberUids.toSet().difference(after.memberUids.toSet());
+      let membersDiff = after.members.diff(before.members);
+      return request.auth.uid == before.ownerUid
+        && after.memberUids.size() == before.memberUids.size() - 1
+        && after.memberUids.hasOnly(before.memberUids)
+        && removed.size() == 1
+        && !(before.ownerUid in removed)
+        && membersDiff.removedKeys() == removed
+        && membersDiff.affectedKeys() == removed;
+    }
+
+    function consumesInviteForJoin(cid, inviteId, uid) {
+      let ref = invitePath(cid, inviteId);
+      let invite = get(ref);
+      return invite != null
+        && invite.data.usedBy == null
+        && invite.data.expiresAt > request.time
+        && getAfter(ref).data.usedBy == uid;
+    }
+
+    function joinsWithInvite(cid) {
+      let uid = request.auth.uid;
+      let before = resource.data;
+      let after = request.resource.data;
+      let membersDiff = after.members.diff(before.members);
+      let ownKey = [uid].toSet();
+      return !(uid in before.memberUids)
+        && after.memberUids.size() == before.memberUids.size() + 1
+        && after.memberUids.toSet() == before.memberUids.toSet().union(ownKey)
+        && membersDiff.addedKeys() == ownKey
+        && membersDiff.affectedKeys() == ownKey
+        && after.members[uid].keys().hasOnly(['role', 'displayName', 'joinedAt', 'inviteId'])
+        && validMemberProfile(after.members[uid], 'member')
+        && validInviteId(after.members[uid].inviteId)
+        && consumesInviteForJoin(cid, after.members[uid].inviteId, uid);
+    }
+
+    function createsInvite(cid, inviteId) {
+      let data = request.resource.data;
+      return request.auth.uid == get(parentPath(cid)).data.ownerUid
+        && validInviteId(inviteId)
+        && data.keys().hasOnly(['createdBy', 'createdAt', 'expiresAt', 'usedBy', 'usedAt'])
+        && data.createdBy == request.auth.uid
+        && data.createdAt == request.time
+        && data.expiresAt is timestamp
+        && data.expiresAt > request.time
+        && data.expiresAt <= request.time + duration.value(8, 'd')
+        && data.usedBy == null
+        && data.usedAt == null;
+    }
+
+    function isJoiningMember(cid, inviteId, uid) {
+      let parentAfter = getAfter(parentPath(cid)).data;
+      return uid in parentAfter.memberUids && parentAfter.members[uid].inviteId == inviteId;
+    }
+
+    function consumesInvite(cid, inviteId) {
+      let uid = request.auth.uid;
+      let before = resource.data;
+      let after = request.resource.data;
+      return after.diff(before).affectedKeys().hasOnly(['usedBy', 'usedAt'])
+        && before.usedBy == null
+        && after.usedBy == uid
+        && after.usedAt == request.time
+        && before.expiresAt > request.time
+        // 既存メンバーによる単独の消費を防ぎ、親への参加と同時に確定させる。
+        && !isMember(cid)
+        && isJoiningMember(cid, inviteId, uid);
+    }
+
+    match /calendars/{cid} {
+      allow get: if signedIn() || resource == null;
+      allow create: if cid == 'main' && signedIn() && createsOwnerCalendar();
+      allow update: if signedIn()
+        && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['memberUids', 'members'])
+        && (removesMember() || joinsWithInvite(cid));
+    }
+
+    match /calendars/{cid}/tasks/{id} {
+      allow read, write: if !isRegistered(cid) || isMember(cid);
+    }
+
+    match /calendars/{cid}/settings/{id} {
+      allow read, write: if !isRegistered(cid) || isMember(cid);
+    }
+
+    match /calendars/{cid}/invites/{inviteId} {
+      allow get: if signedIn();
+      allow create: if signedIn() && createsInvite(cid, inviteId);
+      allow update: if signedIn() && consumesInvite(cid, inviteId);
+    }
+  }
+}

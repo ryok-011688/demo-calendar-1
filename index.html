@@ -77,6 +77,19 @@
     margin-bottom: 20px;
   }
 
+  .calendar-access-notice {
+    margin-bottom: 16px;
+    padding: 12px 16px;
+    border: 1px solid #d6b464;
+    border-radius: 8px;
+    background: #fff5d9;
+    color: #493500;
+  }
+
+  .calendar-access-notice button {
+    margin-top: 8px;
+  }
+
   .header-settings {
     position: absolute;
     /* ブラウザの端スワイプ操作などの判定領域と被らないよう、画面端から少し離す */
@@ -1674,6 +1687,10 @@
         </div>
       </div>
     </div>
+    <div class="calendar-access-notice" id="calendar-access-notice" hidden>
+      <div id="calendar-access-message" role="status"></div>
+      <button type="button" id="calendar-access-sign-in-btn">Googleでログイン</button>
+    </div>
     <div class="layout">
       <div class="panel calendar-panel">
         <div class="calendar-bg" id="calendar-bg"></div>
@@ -2054,6 +2071,9 @@
   const headerSettingsMenu = document.getElementById('header-settings-menu');
   const authSignInBtn = document.getElementById('auth-sign-in-btn');
   const authStatus = document.getElementById('auth-status');
+  const calendarAccessNotice = document.getElementById('calendar-access-notice');
+  const calendarAccessMessage = document.getElementById('calendar-access-message');
+  const calendarAccessSignInBtn = document.getElementById('calendar-access-sign-in-btn');
   const calendarMembershipStatus = document.getElementById('calendar-membership-status');
   const registerCalendarOwnerBtn = document.getElementById('register-calendar-owner-btn');
   const createCalendarInviteBtn = document.getElementById('create-calendar-invite-btn');
@@ -2109,19 +2129,45 @@
     localStorage.setItem(LOCAL_TASKS_KEY, JSON.stringify(tasks));
   }
 
+  function alertCalendarWriteDenied() {
+    const now = performance.now();
+    if (now - lastCalendarWriteDeniedAlert < 1500) return;
+    alert('このカレンダーを編集する権限がありません。');
+    lastCalendarWriteDeniedAlert = performance.now();
+  }
+
+  function canWriteCalendarData() {
+    if (!db || (!calendarAccessDenied && !calendarAccessPending)) return true;
+    alertCalendarWriteDenied();
+    return false;
+  }
+
+  function handleCalendarWriteError(err) {
+    if (err?.code !== 'permission-denied') return false;
+    alertCalendarWriteDenied();
+    return true;
+  }
+
+  function handleTaskWriteError(err) {
+    if (!handleCalendarWriteError(err)) throw err;
+    renderTasks();
+    return false;
+  }
+
   async function createTask(data) {
     if (tasksCollection) {
-      await tasksCollection.add(data);
+      return tasksCollection.add(data).then(() => true, handleTaskWriteError);
     } else {
       tasks.push(Object.assign({ id: String(Date.now()) }, data));
       persistLocal();
       renderAll();
     }
+    return true;
   }
 
   async function patchTask(id, data) {
     if (tasksCollection) {
-      await tasksCollection.doc(id).update(data);
+      return tasksCollection.doc(id).update(data).then(() => true, handleTaskWriteError);
     } else {
       const task = tasks.find(t => t.id === id);
       if (task) {
@@ -2130,16 +2176,18 @@
         renderAll();
       }
     }
+    return true;
   }
 
   async function removeTask(id) {
     if (tasksCollection) {
-      await tasksCollection.doc(id).delete();
+      return tasksCollection.doc(id).delete().then(() => true, handleTaskWriteError);
     } else {
       tasks = tasks.filter(t => t.id !== id);
       persistLocal();
       renderAll();
     }
+    return true;
   }
 
   // Firebase設定（Firebase Console の「プロジェクトの設定」から取得したWebアプリ用の値）
@@ -2160,6 +2208,17 @@
   let currentUser = null;
   let calendarMeta;
   let joiningCalendarInvite = false;
+  let calendarSubscriptions = [];
+  let calendarSubscriptionGeneration = 0;
+  const CALENDAR_RETRY_INITIAL_DELAY = 5000;
+  let calendarRetryDelay = CALENDAR_RETRY_INITIAL_DELAY;
+  let calendarRetryTimer = null;
+  let calendarAccessDenied = false;
+  let calendarAccessPending = false;
+  let calendarDataFailed = false;
+  let lastCalendarWriteDeniedAlert = -Infinity;
+  let knownCalendarMember = false;
+  let calendarMembershipGained = false;
 
   // 既存コードは「db.collection(path)」「db.doc(path)」という単純な形のAPIを前提に書かれているため、
   // Firestoreの実際の関数呼び出しをその形に合わせて薄くラップする。
@@ -2173,9 +2232,9 @@
       set: (data, options) => (options ? setDoc(ref, data, options) : setDoc(ref, data)),
       update: (data) => updateDoc(ref, data),
       delete: () => deleteDoc(ref),
-      onSnapshot: (next, onError) => onSnapshot(
-        ref,
-        (snap) => next({ exists: snap.exists(), data: () => snap.data() }),
+      onSnapshot: (next, onError, options) => onSnapshot(
+        ref, options || {},
+        (snap) => next({ exists: snap.exists(), data: () => snap.data(), metadata: snap.metadata }),
         onError
       )
     };
@@ -2186,9 +2245,12 @@
     return {
       add: (data) => addDoc(ref, data),
       doc: (id) => wrapFirestoreDoc(doc(ref, id), firestoreFns),
-      onSnapshot: (next, onError) => onSnapshot(
-        ref,
-        (snap) => next({ docs: snap.docs.map(d => ({ id: d.id, data: () => d.data() })) }),
+      onSnapshot: (next, onError, options) => onSnapshot(
+        ref, options || {},
+        (snap) => next({
+          docs: snap.docs.map(d => ({ id: d.id, data: () => d.data() })),
+          metadata: snap.metadata
+        }),
         onError
       )
     };
@@ -2234,75 +2296,178 @@
     if (resolvedDb) {
       db = resolvedDb;
       tasksCollection = db.collection('calendars/' + calendarId + '/tasks');
-      tasksCollection.onSnapshot(
-        (snap) => {
-          tasks = snap.docs.map(d => Object.assign({ id: d.id }, d.data()));
-          renderAll();
-        },
-        (err) => {
-          console.error('同期エラー:', err);
-        }
-      );
-
       settingsDocRef = db.doc('calendars/' + calendarId + '/settings/calendarBg');
-      settingsDocRef.onSnapshot(
+      calendarSettingsDocRef = db.doc('calendars/' + calendarId + '/settings/calendarDisplay');
+    }
+  }
+
+  function renderCalendarAccessNotice() {
+    calendarAccessNotice.hidden = !calendarAccessDenied;
+    if (!calendarAccessDenied) return;
+    calendarAccessMessage.textContent = currentUser
+      ? 'このカレンダーのメンバーではありません。所有者に招待リンクを送ってもらってください。'
+      : 'このカレンダーはメンバー限定です。Googleでログインしてください。';
+    calendarAccessSignInBtn.hidden = !!currentUser;
+  }
+
+  function clearCalendarBackground() {
+    bgSelectToken++;
+    applyCalendarBg(null);
+    localStorage.removeItem(LOCAL_BG_KEY);
+    calendarBgInput.value = '';
+  }
+
+  function clearInaccessibleCalendarData() {
+    tasks = [];
+    localStorage.removeItem(LOCAL_TASKS_KEY);
+    clearCalendarBackground();
+    localStorage.removeItem(LOCAL_BG_FIT_KEY);
+    applyCalendarBgFit(DEFAULT_BG_FIT);
+    clearTimeout(bgFitSyncTimer);
+    bgFitSyncTimer = null;
+    pendingBgFit = null;
+
+    for (const dialog of [addTaskDialog, dayActionDialog, moveCopyDialog, bgPhotoSettingsDialog,
+      bgFitDialog, weekdaySettingsDialog]) {
+      if (dialog.open) dialog.close();
+    }
+    cancelTouchDrag(taskList.querySelector('.dragging-source'));
+    renderAll();
+  }
+
+  function retryCalendarDataAfterMembershipGain() {
+    calendarMembershipGained = true;
+    if (calendarAccessDenied && calendarDataFailed) subscribeCalendarData();
+  }
+
+  function subscribeCalendarData() {
+    if (!db) return;
+    const generation = ++calendarSubscriptionGeneration;
+    clearTimeout(calendarRetryTimer);
+    calendarRetryTimer = null;
+    for (const unsubscribe of calendarSubscriptions) unsubscribe();
+    calendarSubscriptions = [];
+    calendarDataFailed = false;
+    calendarMembershipGained = false;
+
+    const waitForServer = calendarAccessPending || calendarAccessDenied;
+    calendarAccessPending = waitForServer;
+    const serverSnapshots = new Map();
+    const isCurrent = () => generation === calendarSubscriptionGeneration;
+    let remainingSubscriptions = 3;
+
+    function subscribeData(ref, applySnapshot, errorMessage) {
+      let receivedSnapshot = false;
+      calendarSubscriptions.push(ref.onSnapshot(
         (snap) => {
-          // ドキュメントが一度も存在しない場合は、端末ローカルの背景設定をそのまま残す
-          if (snap.exists) {
-            const data = snap.data();
-            applyCalendarBg(data.dataUrl || null);
-            if (data.fit) {
-              applyCalendarBgFit(data.fit);
-              saveCalendarBgFitLocal(data.fit);
+          if (!isCurrent() || calendarDataFailed) return;
+          // 認証変更後や復帰時は、キャッシュを表示せず3件ともサーバーの応答を待つ。
+          if (calendarAccessPending && (snap.metadata.fromCache || calendarRetryTimer !== null)) return;
+          if (!receivedSnapshot) {
+            receivedSnapshot = true;
+            remainingSubscriptions--;
+            if (remainingSubscriptions === 0 && calendarRetryTimer === null) {
+              calendarRetryDelay = CALENDAR_RETRY_INITIAL_DELAY;
             }
           }
-        },
-        (err) => {
-          console.error('背景写真の同期エラー:', err);
-        }
-      );
-
-      calendarSettingsDocRef = db.doc('calendars/' + calendarId + '/settings/calendarDisplay');
-      calendarSettingsDocRef.onSnapshot(
-        (snap) => {
-          // ドキュメントが一度も存在しない場合は、端末ローカルの設定をそのまま残す
-          if (snap.exists) {
-            calendarSettings = Object.assign(
-              {},
-              DEFAULT_CALENDAR_SETTINGS,
-              snap.data()
-            );
-            applyCalendarSettingsToInputs();
-            applyHeaderColor();
-            renderWeekdayRow();
-            renderCalendar();
+          if (!calendarAccessPending) {
+            applySnapshot(snap);
+            return;
           }
+          serverSnapshots.set(applySnapshot, snap);
+          if (serverSnapshots.size !== 3) return;
+          calendarAccessPending = false;
+          calendarAccessDenied = false;
+          calendarMembershipGained = false;
+          for (const [apply, snapshot] of serverSnapshots) apply(snapshot);
+          serverSnapshots.clear();
+          renderCalendarAccessNotice();
         },
         (err) => {
-          console.error('曜日設定の同期エラー:', err);
-        }
-      );
+          if (!isCurrent()) return;
+          console.error(errorMessage, err);
+          if (calendarDataFailed) return;
+          if (err?.code !== 'permission-denied') {
+            if (calendarRetryTimer === null) {
+              calendarRetryTimer = setTimeout(() => {
+                if (isCurrent()) subscribeCalendarData();
+              }, calendarRetryDelay);
+              calendarRetryDelay = Math.min(calendarRetryDelay * 2, 60000);
+            }
+            return;
+          }
+          clearTimeout(calendarRetryTimer);
+          calendarRetryTimer = null;
+          calendarRetryDelay = CALENDAR_RETRY_INITIAL_DELAY;
+          calendarDataFailed = true;
+          serverSnapshots.clear();
+          calendarAccessPending = false;
+          calendarAccessDenied = true;
+          clearInaccessibleCalendarData();
+          renderCalendarAccessNotice();
+          // メンバー追加の通知が購読エラーより先に届いた場合も、一度だけ再購読する。
+          if (calendarMembershipGained) subscribeCalendarData();
+        },
+        { includeMetadataChanges: waitForServer }
+      ));
+    }
 
-      const handleCalendarMetaError = (err) => {
-        console.warn('カレンダーのメンバー情報の同期エラー:', err);
-        calendarMeta = undefined;
-        renderCalendarMembership();
-      };
-      try {
-        const { doc, onSnapshot } = firestoreSdk;
-        onSnapshot(
-          doc(firestoreDbInstance, 'calendars/' + calendarId),
-          { includeMetadataChanges: true },
-          (snap) => {
-            // キャッシュにないだけの状態を未登録と誤認しないよう、サーバーで確認した結果を使う。
-            calendarMeta = snap.metadata.fromCache ? undefined : (snap.exists() ? snap.data() : null);
-            renderCalendarMembership();
-          },
-          handleCalendarMetaError
-        );
-      } catch (err) {
-        handleCalendarMetaError(err);
+    subscribeData(tasksCollection, (snap) => {
+      tasks = snap.docs.map(d => Object.assign({ id: d.id }, d.data()));
+      renderAll();
+    }, '同期エラー:');
+
+    subscribeData(settingsDocRef, (snap) => {
+      // ドキュメントが一度も存在しない場合は、端末ローカルの背景設定をそのまま残す
+      if (snap.exists) {
+        const data = snap.data();
+        applyCalendarBg(data.dataUrl || null);
+        if (data.fit) {
+          applyCalendarBgFit(data.fit);
+          saveCalendarBgFitLocal(data.fit);
+        }
       }
+    }, '背景写真の同期エラー:');
+
+    subscribeData(calendarSettingsDocRef, (snap) => {
+      // ドキュメントが一度も存在しない場合は、端末ローカルの設定をそのまま残す
+      if (snap.exists) {
+        calendarSettings = Object.assign({}, DEFAULT_CALENDAR_SETTINGS, snap.data());
+        applyCalendarSettingsToInputs();
+        applyHeaderColor();
+        renderWeekdayRow();
+        renderCalendar();
+      }
+    }, '曜日設定の同期エラー:');
+
+    const handleCalendarMetaError = (err) => {
+      if (!isCurrent()) return;
+      console.warn('カレンダーのメンバー情報の同期エラー:', err);
+      calendarMeta = undefined;
+      renderCalendarMembership();
+    };
+    try {
+      const { doc, onSnapshot } = firestoreSdk;
+      calendarSubscriptions.push(onSnapshot(
+        doc(firestoreDbInstance, 'calendars/' + calendarId),
+        { includeMetadataChanges: true },
+        (snap) => {
+          if (!isCurrent()) return;
+          // キャッシュにないだけの状態を未登録と誤認しないよう、サーバーで確認した結果を使う。
+          calendarMeta = snap.metadata.fromCache ? undefined : (snap.exists() ? snap.data() : null);
+          renderCalendarMembership();
+          if (snap.metadata.fromCache) return;
+          const isMember = !!currentUser && Array.isArray(calendarMeta?.memberUids)
+            && calendarMeta.memberUids.includes(currentUser.uid);
+          const gainedMembership = isMember && !knownCalendarMember;
+          knownCalendarMember = isMember;
+          if (gainedMembership) retryCalendarDataAfterMembershipGain();
+          else if (!isMember) calendarMembershipGained = false;
+        },
+        handleCalendarMetaError
+      ));
+    } catch (err) {
+      handleCalendarMetaError(err);
     }
   }
 
@@ -2339,6 +2504,7 @@
   async function createCalendarInvite() {
     if (createCalendarInviteBtn.disabled || !currentUser) return;
     headerSettingsMenu.hidden = true;
+    if (!canWriteCalendarData()) return;
     if (navigator.onLine === false) {
       alert('オフラインのため招待リンクを作成できません。通信が回復してからお試しください。');
       return;
@@ -2381,7 +2547,7 @@
     } catch (err) {
       const code = err && err.code;
       console.error(code);
-      alert(`招待リンクの作成に失敗しました。（${code || '不明なエラー'}）`);
+      if (!handleCalendarWriteError(err)) alert(`招待リンクの作成に失敗しました。（${code || '不明なエラー'}）`);
     } finally {
       createCalendarInviteBtn.disabled = false;
     }
@@ -2408,6 +2574,7 @@
 
   async function removeCalendarMember(memberUid, displayName, button) {
     if (!currentUser || calendarMeta?.ownerUid !== currentUser.uid || memberUid === currentUser.uid) return;
+    if (!canWriteCalendarData()) return;
     const { uid } = currentUser;
     if (!confirm(`${displayName}さんをこのカレンダーから外しますか？`)) return;
     button.disabled = true;
@@ -2423,10 +2590,14 @@
     } catch (err) {
       const code = err && err.code;
       console.error(code);
-      alert(`メンバーを外せませんでした。（${code || '不明なエラー'}）`);
+      if (!handleCalendarWriteError(err)) alert(`メンバーを外せませんでした。（${code || '不明なエラー'}）`);
     } finally {
       button.disabled = false;
     }
+  }
+
+  function truncateCalendarDisplayName(name) {
+    return Array.from(name || '').slice(0, 100).join('');
   }
 
   async function joinCalendarInvite() {
@@ -2462,7 +2633,7 @@
         // 参加と招待の消費を同時に確定させ、同じリンクで複数人が参加するのを防ぐ。
         transaction.update(calendarRef, 'memberUids', arrayUnion(uid), new FieldPath('members', uid), {
           role: 'member',
-          displayName: displayName || '',
+          displayName: truncateCalendarDisplayName(displayName),
           joinedAt: serverTimestamp(),
           inviteId
         });
@@ -2474,11 +2645,14 @@
       url.searchParams.delete('invite');
       history.replaceState(history.state, '', url);
       pendingInviteId = null;
+      if (result === 'カレンダーに参加しました') retryCalendarDataAfterMembershipGain();
       alert(result);
     } catch (err) {
       const code = err && err.code;
       console.error(code);
-      if (currentUser?.uid === uid) alert(`招待からの参加に失敗しました。（${code || '不明なエラー'}）`);
+      if (currentUser?.uid === uid && !handleCalendarWriteError(err)) {
+        alert(`招待からの参加に失敗しました。（${code || '不明なエラー'}）`);
+      }
     } finally {
       joiningCalendarInvite = false;
       // 処理中に別のアカウントでログインした場合も、そのアカウントで参加を試す。
@@ -2489,6 +2663,7 @@
   async function registerCalendarOwner() {
     if (registerCalendarOwnerBtn.disabled) return;
     headerSettingsMenu.hidden = true;
+    if (!canWriteCalendarData()) return;
     if (navigator.onLine === false) {
       alert('オフラインのため登録できません。通信が回復してからお試しください。');
       return;
@@ -2512,7 +2687,7 @@
           ownerUid: uid,
           memberUids: [uid],
           members: {
-            [uid]: { role: 'owner', displayName: displayName || '', joinedAt: serverTimestamp() }
+            [uid]: { role: 'owner', displayName: truncateCalendarDisplayName(displayName), joinedAt: serverTimestamp() }
           },
           createdAt: serverTimestamp()
         });
@@ -2522,7 +2697,7 @@
     } catch (err) {
       const code = err && err.code;
       console.error(code);
-      alert(`カレンダーの登録に失敗しました。（${code || '不明なエラー'}）`);
+      if (!handleCalendarWriteError(err)) alert(`カレンダーの登録に失敗しました。（${code || '不明なエラー'}）`);
     } finally {
       registerCalendarOwnerBtn.disabled = false;
     }
@@ -2564,6 +2739,8 @@
       let firstAuthState = true;
 
       onAuthStateChanged(auth, (user) => {
+        const authChanged = firstAuthState || currentUser?.uid !== user?.uid;
+        const leavingUser = !firstAuthState && authChanged && !!currentUser;
         currentUser = user;
         authSignInBtn.hidden = !!currentUser;
         authStatus.hidden = !currentUser;
@@ -2571,6 +2748,19 @@
         authStatus.textContent = currentUser
           ? `ログイン中: ${currentUser.displayName || currentUser.email || 'Googleアカウント'}`
           : '';
+        if (authChanged) {
+          calendarMeta = undefined;
+          knownCalendarMember = false;
+          calendarRetryDelay = CALENDAR_RETRY_INITIAL_DELAY;
+          if (leavingUser) {
+            clearGoogleCalendarState();
+            calendarAccessDenied = false;
+            calendarAccessPending = true;
+            clearInaccessibleCalendarData();
+          }
+          subscribeCalendarData();
+        }
+        renderCalendarAccessNotice();
         renderCalendarMembership();
         if (pendingInviteId !== null) {
           if (currentUser) {
@@ -2599,11 +2789,13 @@
         }
       }
       authSignInBtn.addEventListener('click', signInWithGoogle);
+      calendarAccessSignInBtn.addEventListener('click', signInWithGoogle);
       calendarInviteSignInBtn.addEventListener('click', signInWithGoogle);
 
       authSignOutBtn.addEventListener('click', async () => {
         headerSettingsMenu.hidden = true;
         if (!confirm('ログアウトしますか？')) return;
+        if (bgFitSyncTimer !== null) syncPendingCalendarBgFit();
         if (!await flushPendingWrites()) {
           alert('まだ同期されていない変更があります。通信状態を確認してから、もう一度ログアウトしてください。');
           return;
@@ -2618,6 +2810,10 @@
       });
     } catch (err) {
       console.warn('Firebase Authenticationの初期化に失敗しました。', (err && err.code) || (err && err.name));
+      calendarAccessSignInBtn.addEventListener('click', () => {
+        alert('Googleログインを開始できませんでした。ページを再読み込みして、もう一度お試しください。');
+      });
+      subscribeCalendarData();
       notifyInviteConnectionError();
     }
   }
@@ -3039,6 +3235,10 @@
   }
 
   async function updateCalendarSettings(patch) {
+    if (!canWriteCalendarData()) {
+      applyCalendarSettingsToInputs();
+      return;
+    }
     calendarSettings = Object.assign({}, calendarSettings, patch);
     applyCalendarSettingsToInputs();
     applyHeaderColor();
@@ -3050,6 +3250,7 @@
         await calendarSettingsDocRef.set(calendarSettings);
       } catch (err) {
         console.warn('曜日設定の同期に失敗しました', err);
+        handleCalendarWriteError(err);
       }
     } else {
       localStorage.setItem(LOCAL_SETTINGS_KEY, JSON.stringify(calendarSettings));
@@ -3404,6 +3605,7 @@
   }
 
   async function addTask() {
+    if (!canWriteCalendarData()) return;
     const text = taskInput.value.trim();
     if (!text) return;
 
@@ -3416,13 +3618,10 @@
       repeat: buildRepeatFromInputs()
     };
 
-    if (editingTaskId !== null) {
-      await patchTask(editingTaskId, data);
-    } else {
-      await createTask(Object.assign({ completed: false }, data));
-    }
-
-    addTaskDialog.close();
+    const saved = editingTaskId !== null
+      ? await patchTask(editingTaskId, data)
+      : await createTask(Object.assign({ completed: false }, data));
+    if (saved) addTaskDialog.close();
   }
 
   function resetAddForm() {
@@ -3456,6 +3655,7 @@
   }
 
   function openEditTaskDialog(task) {
+    if (!canWriteCalendarData()) return;
     editingTaskId = task.id;
     taskInput.value = task.text;
     taskDateInput.value = task.date || '';
@@ -3498,6 +3698,10 @@
   }
 
   function toggleTask(id) {
+    if (!canWriteCalendarData()) {
+      renderTasks();
+      return;
+    }
     const task = tasks.find(t => t.id === id);
     if (task) {
       patchTask(id, { completed: !task.completed });
@@ -3505,10 +3709,12 @@
   }
 
   function deleteTask(id) {
+    if (!canWriteCalendarData()) return;
     removeTask(id);
   }
 
   function openAddTaskDialog(dateStr) {
+    if (!canWriteCalendarData()) return;
     editingTaskId = null;
     colorManuallySet = false;
     addTaskDialogTitle.textContent = '➕ タスク追加';
@@ -3522,6 +3728,7 @@
 
   // 日付をダブルクリックした時に「新規作成」か「既存の予定を変更」かを選ばせる
   function openDayActionDialog(dateStr) {
+    if (!canWriteCalendarData()) return;
     dayActionDate = dateStr;
     dayActionDialogTitle.textContent = `📅 ${dateStr} の操作`;
     dayActionTaskPicker.hidden = true;
@@ -3650,12 +3857,13 @@
   function requestTaskMoveOrCopy(taskId, newDate) {
     const task = tasks.find(t => t.id === taskId);
     if (!task || task.date === newDate) return;
+    if (!canWriteCalendarData()) return;
     pendingMove = { taskId: taskId, newDate: newDate };
     moveCopyDialog.showModal();
   }
 
   moveCopyMoveBtn.addEventListener('click', () => {
-    if (pendingMove) {
+    if (pendingMove && canWriteCalendarData()) {
       patchTask(pendingMove.taskId, { date: pendingMove.newDate });
     }
     pendingMove = null;
@@ -3663,7 +3871,7 @@
   });
 
   moveCopyCopyBtn.addEventListener('click', () => {
-    if (pendingMove) {
+    if (pendingMove && canWriteCalendarData()) {
       const original = tasks.find(t => t.id === pendingMove.taskId);
       if (original) {
         createTask({
@@ -3837,8 +4045,10 @@
   function cancelTouchDrag(li) {
     clearTouchPressTimer();
     if (touchDragActive) {
-      li.classList.remove('dragging-source');
-      li.style.touchAction = '';
+      if (li) {
+        li.classList.remove('dragging-source');
+        li.style.touchAction = '';
+      }
       unlockPageScroll();
       clearDragOverCells();
       if (touchDragGhost) {
@@ -4078,8 +4288,19 @@
   let googleAccessToken = null;
   let googleAccessTokenExpiresAt = 0;
   let googleCalendarLoading = false;
+  let googleCalendarGeneration = 0;
 
-  async function requestGoogleAccessToken() {
+  function clearGoogleCalendarState() {
+    googleCalendarGeneration++;
+    googleAccessToken = null;
+    googleAccessTokenExpiresAt = 0;
+    googleCalendarLoading = false;
+    googleCalendarResult.innerHTML = '';
+    googleCalendarLoginBtn.disabled = false;
+    googleCalendarLoginBtn.textContent = 'Googleでログイン';
+  }
+
+  async function requestGoogleAccessToken(generation) {
     if (!window.google || !window.google.accounts || !window.google.accounts.oauth2) {
       throw new Error('Googleログイン機能の読み込みに失敗しました。通信環境を確認してください。');
     }
@@ -4101,6 +4322,7 @@
       });
       client.requestAccessToken();
     });
+    if (generation !== googleCalendarGeneration) return null;
     googleAccessToken = response.access_token;
     googleAccessTokenExpiresAt = Date.now() + (Number(response.expires_in) || 3600) * 1000 - 60 * 1000;
     return googleAccessToken;
@@ -4110,12 +4332,12 @@
     return googleAccessToken !== null && Date.now() < googleAccessTokenExpiresAt;
   }
 
-  async function getValidGoogleAccessToken() {
+  async function getValidGoogleAccessToken(generation) {
     if (hasValidGoogleAccessToken()) return googleAccessToken;
-    return requestGoogleAccessToken();
+    return requestGoogleAccessToken(generation);
   }
 
-  async function fetchGoogleCalendarEvents(accessToken) {
+  async function fetchGoogleCalendarEvents(accessToken, generation) {
     const timeMin = new Date();
     const timeMax = new Date();
     timeMax.setDate(timeMax.getDate() + 30);
@@ -4134,7 +4356,7 @@
     );
 
     if (!res.ok) {
-      if (res.status === 401 && accessToken === googleAccessToken) {
+      if (res.status === 401 && generation === googleCalendarGeneration && accessToken === googleAccessToken) {
         googleAccessToken = null;
         googleAccessTokenExpiresAt = 0;
       }
@@ -4165,6 +4387,7 @@
 
   googleCalendarLoginBtn.addEventListener('click', async () => {
     if (googleCalendarLoading) return;
+    const generation = googleCalendarGeneration;
     googleCalendarLoading = true;
     googleCalendarLoginBtn.disabled = true;
     let retrying = false;
@@ -4172,22 +4395,26 @@
       if (!hasValidGoogleAccessToken()) {
         googleCalendarResult.innerHTML = '<p class="result-empty">Googleへのログイン画面を確認してください...</p>';
       }
-      const accessToken = await getValidGoogleAccessToken();
+      const accessToken = await getValidGoogleAccessToken(generation);
+      if (generation !== googleCalendarGeneration) return;
       googleCalendarResult.innerHTML = '<p class="result-empty">読み込み中...</p>';
       let events;
       try {
-        events = await fetchGoogleCalendarEvents(accessToken);
+        events = await fetchGoogleCalendarEvents(accessToken, generation);
       } catch (err) {
+        if (generation !== googleCalendarGeneration) return;
         if (err.status !== 401) throw err;
         retrying = true;
         if (!hasValidGoogleAccessToken()) {
           googleCalendarResult.innerHTML = '<p class="result-empty">Googleへのログイン画面を確認してください...</p>';
         }
-        const newAccessToken = await getValidGoogleAccessToken();
+        const newAccessToken = await getValidGoogleAccessToken(generation);
+        if (generation !== googleCalendarGeneration) return;
         googleCalendarResult.innerHTML = '<p class="result-empty">読み込み中...</p>';
-        events = await fetchGoogleCalendarEvents(newAccessToken);
+        events = await fetchGoogleCalendarEvents(newAccessToken, generation);
       }
 
+      if (generation !== googleCalendarGeneration) return;
       if (events.length === 0) {
         googleCalendarResult.innerHTML = '<p class="result-empty">今後30日間の予定は見つかりませんでした。</p>';
         return;
@@ -4202,6 +4429,7 @@
         googleCalendarResult.appendChild(row);
       });
     } catch (err) {
+      if (generation !== googleCalendarGeneration) return;
       console.warn('Googleカレンダーの読み込みに失敗しました', err);
       if (retrying && err.type === 'popup_failed_to_open') {
         googleCalendarResult.innerHTML = '<p class="result-error">もう一度『Googleでログイン』を押してください。</p>';
@@ -4209,9 +4437,11 @@
         googleCalendarResult.innerHTML = '<p class="result-error">読み込みに失敗しました。ログインをキャンセルした場合や、通信環境によってはこのエラーが出ます。</p>';
       }
     } finally {
-      googleCalendarLoading = false;
-      googleCalendarLoginBtn.disabled = false;
-      googleCalendarLoginBtn.textContent = hasValidGoogleAccessToken() ? '予定を読み込む' : 'Googleでログイン';
+      if (generation === googleCalendarGeneration) {
+        googleCalendarLoading = false;
+        googleCalendarLoginBtn.disabled = false;
+        googleCalendarLoginBtn.textContent = hasValidGoogleAccessToken() ? '予定を読み込む' : 'Googleでログイン';
+      }
     }
   });
 
@@ -4234,6 +4464,7 @@
 
   openBgPhotoDialogBtn.addEventListener('click', () => {
     headerSettingsMenu.hidden = true;
+    if (!canWriteCalendarData()) return;
     bgPhotoSettingsDialog.showModal();
   });
 
@@ -4263,6 +4494,7 @@
 
   weekdaySettingsBtn.addEventListener('click', () => {
     headerSettingsMenu.hidden = true;
+    if (!canWriteCalendarData()) return;
     applyCalendarSettingsToInputs();
     weekdaySettingsDialog.showModal();
   });
@@ -4358,6 +4590,7 @@
     const file = calendarBgInput.files[0];
     if (!file) return;
     calendarBgInput.value = '';
+    if (!canWriteCalendarData()) return;
 
     let dataUrl;
     try {
@@ -4369,13 +4602,16 @@
     }
 
     if (token !== bgSelectToken || !bgPhotoSettingsDialog.open) return;
+    if (!canWriteCalendarData()) return;
 
     if (settingsDocRef) {
       try {
         await settingsDocRef.set({ dataUrl }, { merge: true });
       } catch (err) {
         console.warn('背景写真の同期に失敗しました', err);
-        alert('背景写真の保存に失敗しました。時間をおいて再度お試しください。');
+        if (!handleCalendarWriteError(err)) {
+          alert('背景写真の保存に失敗しました。時間をおいて再度お試しください。');
+        }
         return;
       }
     } else {
@@ -4396,18 +4632,33 @@
   });
 
   let bgFitSyncTimer = null;
+  let pendingBgFit = null;
+
+  function syncPendingCalendarBgFit() {
+    clearTimeout(bgFitSyncTimer);
+    bgFitSyncTimer = null;
+    const fit = pendingBgFit;
+    pendingBgFit = null;
+    if (!canWriteCalendarData()) return;
+    settingsDocRef.set({ fit }, { merge: true }).catch((err) => {
+      console.warn('背景の表示設定の同期に失敗しました', err);
+      handleCalendarWriteError(err);
+    });
+  }
+
   function updateCalendarBgFit(patch) {
+    if (!canWriteCalendarData()) {
+      applyCalendarBgFit(currentBgFit);
+      return;
+    }
     const fit = normalizeBgFit(Object.assign({}, currentBgFit, patch));
     applyCalendarBgFit(fit);
     saveCalendarBgFitLocal(fit);
     if (settingsDocRef) {
       // スライダー操作中に書き込みが連続しないよう少し待ってから同期する
       clearTimeout(bgFitSyncTimer);
-      bgFitSyncTimer = setTimeout(() => {
-        settingsDocRef.set({ fit }, { merge: true }).catch((err) => {
-          console.warn('背景の表示設定の同期に失敗しました', err);
-        });
-      }, 400);
+      pendingBgFit = fit;
+      bgFitSyncTimer = setTimeout(syncPendingCalendarBgFit, 400);
     }
   }
 
@@ -4424,16 +4675,15 @@
   });
 
   calendarBgResetBtn.addEventListener('click', async () => {
-    bgSelectToken++;
-    applyCalendarBg(null);
-    localStorage.removeItem(LOCAL_BG_KEY);
-    calendarBgInput.value = '';
+    if (!canWriteCalendarData()) return;
+    clearCalendarBackground();
 
     if (settingsDocRef) {
       try {
         await settingsDocRef.set({ dataUrl: null }, { merge: true });
       } catch (err) {
         console.warn('背景写真のリセットに失敗しました', err);
+        handleCalendarWriteError(err);
       }
     }
 
