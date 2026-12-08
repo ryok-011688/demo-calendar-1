@@ -1746,6 +1746,72 @@
       min-height: 0;
     }
 
+    #task-list li[data-id] {
+      padding: 10px 4px 10px 6px;
+      border-left: 4px solid var(--task-color);
+    }
+
+    .task-row {
+      display: grid;
+      grid-template-columns: auto auto minmax(0, 1fr) auto auto;
+      column-gap: 8px;
+      row-gap: 2px;
+      align-items: center;
+    }
+
+    .task-row .reorder-handle {
+      grid-column: 1;
+      grid-row: 1;
+      width: 32px;
+      min-height: 40px;
+    }
+
+    #task-list input.toggle-checkbox {
+      grid-column: 2;
+      grid-row: 1;
+      width: 22px;
+      height: 22px;
+      margin: 0;
+    }
+
+    .task-avatar,
+    .task-date-day,
+    .task-date.date-only {
+      display: none;
+    }
+
+    .task-text {
+      grid-column: 3;
+      grid-row: 1;
+      font-size: 1rem;
+      line-height: 1.4;
+      word-break: normal;
+      overflow-wrap: anywhere;
+    }
+
+    .task-date {
+      grid-column: 3;
+      grid-row: 2;
+      font-size: 0.8rem;
+      white-space: nowrap;
+    }
+
+    .task-detail {
+      /* ハンドル・チェックボックス・2列分の間隔 */
+      margin-left: calc(32px + 22px + 2 * 8px);
+      font-size: 0.82rem;
+    }
+
+    .task-row .edit-btn {
+      grid-column: 4;
+      grid-row: 1;
+    }
+
+    .task-row .delete-btn {
+      grid-column: 5;
+      grid-row: 1;
+    }
+
     .edit-btn,
     .delete-btn {
       width: 36px;
@@ -4133,6 +4199,7 @@
       row.appendChild(reorderHandle);
 
       const avatarColor = task.color || '#6c8cff';
+      li.style.setProperty('--task-color', avatarColor);
       const avatar = document.createElement('span');
       avatar.className = 'task-avatar';
       avatar.textContent = task.text.trim().charAt(0).toUpperCase() || '?';
@@ -4160,8 +4227,19 @@
       const time = formatTaskTime(task);
       if (task.date || time) {
         const dateLabel = document.createElement('span');
-        dateLabel.className = 'task-date';
-        dateLabel.textContent = [task.date, time].filter(Boolean).join(' ');
+        dateLabel.className = time ? 'task-date' : 'task-date date-only';
+        if (task.date) {
+          const dayLabel = document.createElement('span');
+          dayLabel.className = 'task-date-day';
+          dayLabel.textContent = time ? `${task.date} ` : task.date;
+          dateLabel.appendChild(dayLabel);
+        }
+        if (time) {
+          const timeLabel = document.createElement('span');
+          timeLabel.className = 'task-date-time';
+          timeLabel.textContent = time;
+          dateLabel.appendChild(timeLabel);
+        }
         row.appendChild(dateLabel);
       }
 
