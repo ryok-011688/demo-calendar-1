@@ -2472,7 +2472,7 @@
       doc: (id) => wrapFirestoreDoc(doc(ref, id), firestoreFns),
       updateBatch: (updates) => {
         const batch = writeBatch(ref.firestore);
-        for (const [id, data] of updates) batch.update(doc(ref, id), data);
+        for (const [id, fieldPath, value] of updates) batch.update(doc(ref, id), fieldPath, value);
         return batch.commit();
       },
       onSnapshot: (next, onError, options) => onSnapshot(
@@ -3856,21 +3856,32 @@
     return task.endTime ? `${task.time}〜${task.endTime}` : task.time;
   }
 
-  function getTaskOrder(task) {
-    return pendingTaskOrders.get(task.id)?.order ?? task.order;
+  function getTaskOrder(task, dateStr) {
+    const pending = pendingTaskOrders.get(`${task.id}|${dateStr}`);
+    if (Number.isFinite(pending?.order)) return pending.order;
+
+    const { dayOrders } = task;
+    if (dayOrders && typeof dayOrders === 'object' && !Array.isArray(dayOrders)
+      && Object.prototype.hasOwnProperty.call(dayOrders, dateStr)) {
+      const order = dayOrders[dateStr];
+      return Number.isFinite(order) ? order : undefined;
+    }
+    return undefined;
   }
 
-  function compareTasksForDay(a, b) {
-    const aOrder = getTaskOrder(a);
-    const bOrder = getTaskOrder(b);
-    const aHasOrder = Number.isFinite(aOrder);
-    const bHasOrder = Number.isFinite(bOrder);
-    if (aHasOrder && bHasOrder) return aOrder - bOrder;
-    if (aHasOrder) return -1;
-    if (bHasOrder) return 1;
-    const aTime = a.time || '';
-    const bTime = b.time || '';
-    return aTime < bTime ? -1 : aTime > bTime ? 1 : 0;
+  function compareTasksForDay(dateStr) {
+    return (a, b) => {
+      const aOrder = getTaskOrder(a, dateStr);
+      const bOrder = getTaskOrder(b, dateStr);
+      const aHasOrder = aOrder !== undefined;
+      const bHasOrder = bOrder !== undefined;
+      if (aHasOrder && bHasOrder) return aOrder - bOrder;
+      if (aHasOrder) return -1;
+      if (bHasOrder) return 1;
+      const aTime = a.time || '';
+      const bTime = b.time || '';
+      return aTime < bTime ? -1 : aTime > bTime ? 1 : 0;
+    };
   }
 
   function buildDayCellTaskChip(t) {
@@ -3959,7 +3970,7 @@
     if (dayTasks.length > 0) {
       const taskListEl = document.createElement('div');
       taskListEl.className = 'day-cell-tasks';
-      dayTasks.sort(compareTasksForDay).forEach(t => {
+      dayTasks.sort(compareTasksForDay(dateStr)).forEach(t => {
         taskListEl.appendChild(buildDayCellTaskChip(t));
       });
       cell.appendChild(taskListEl);
@@ -4033,7 +4044,7 @@
     }
 
     const dayTasks = tasks.filter(t => taskOccursOnDate(t, dateStr) && isTaskVisibleByCategory(t));
-    dayTasks.sort(compareTasksForDay);
+    dayTasks.sort(compareTasksForDay(dateStr));
 
     if (dayTasks.length === 0) {
       const empty = document.createElement('div');
@@ -4094,7 +4105,7 @@
       return;
     }
 
-    visibleTasks.sort(compareTasksForDay).forEach(task => {
+    visibleTasks.sort(compareTasksForDay(selectedDate)).forEach(task => {
       const li = document.createElement('li');
       li.dataset.id = task.id;
       li.title = findCategory(task.categoryId)?.name || '未分類';
@@ -4634,44 +4645,46 @@
       && !userProfileSession?.switchingCalendar && canWriteCalendarData();
   }
 
-  async function saveTaskOrder() {
+  async function saveTaskOrder(dateStr) {
     const tasksById = new Map(tasks.map(task => [String(task.id), task]));
     const orderedTasks = Array.from(taskList.children, li => tasksById.get(li.dataset.id))
-      .filter(task => task && taskOccursOnDate(task, selectedDate) && isTaskVisibleByCategory(task));
-    if (orderedTasks.every((task, order) => getTaskOrder(task) === order)) {
+      .filter(task => task && taskOccursOnDate(task, dateStr) && isTaskVisibleByCategory(task));
+    if (orderedTasks.every((task, order) => getTaskOrder(task, dateStr) === order)) {
       renderAll();
       return;
     }
 
     const collection = tasksCollection;
     if (collection) {
-      const updates = orderedTasks.map((task, order) => [task.id, { order }]);
-      for (const [id, update] of updates) pendingTaskOrders.set(id, update);
+      const updates = orderedTasks.map((task, order) => [`${task.id}|${dateStr}`, { id: task.id, order }]);
+      for (const [key, update] of updates) pendingTaskOrders.set(key, update);
       renderAll();
       let failed = false;
       try {
-        await collection.updateBatch(updates);
+        const { FieldPath } = firestoreSdk;
+        const fieldPath = new FieldPath('dayOrders', dateStr);
+        await collection.updateBatch(updates.map(([, { id, order }]) => [id, fieldPath, order]));
       } catch (err) {
         failed = true;
         if (!handleCalendarWriteError(err)) console.warn('タスクの並び順の保存に失敗しました', err);
       }
-      for (const [id, update] of updates) {
-        if (pendingTaskOrders.get(id) === update) pendingTaskOrders.delete(id);
+      for (const [key, update] of updates) {
+        if (pendingTaskOrders.get(key) === update) pendingTaskOrders.delete(key);
       }
       if (failed) renderAll();
       return;
     }
 
-    const previousOrders = orderedTasks.map(task => task.order);
+    const previousOrders = orderedTasks.map(task => task.dayOrders);
     orderedTasks.forEach((task, order) => {
-      task.order = order;
+      task.dayOrders = Object.assign({}, task.dayOrders, { [dateStr]: order });
     });
     try {
       persistLocal();
     } catch (err) {
       orderedTasks.forEach((task, index) => {
-        if (previousOrders[index] === undefined) delete task.order;
-        else task.order = previousOrders[index];
+        if (previousOrders[index] === undefined) delete task.dayOrders;
+        else task.dayOrders = previousOrders[index];
       });
       console.warn('タスクの並び順の保存に失敗しました', err);
     }
@@ -4706,14 +4719,20 @@
 
   function finishTaskReorder(commit) {
     if (!taskReorder) return;
-    const { li, originalNext, pointerId, frame } = taskReorder;
+    const { li, originalNext, originalIds, pointerId, frame, dateStr } = taskReorder;
     taskReorder = null;
     if (frame !== null) cancelAnimationFrame(frame);
     if (taskList.hasPointerCapture(pointerId)) taskList.releasePointerCapture(pointerId);
     taskList.classList.remove('reordering');
     li.classList.remove('reordering-task');
-    if (commit && frame !== null && canReorderTasks()) saveTaskOrder();
-    else if (li.nextElementSibling !== originalNext) taskList.insertBefore(li, originalNext);
+    if (commit && frame !== null && canReorderTasks()) {
+      const currentIds = Array.from(taskList.children, li => li.dataset.id);
+      if (currentIds.length !== originalIds.length || currentIds.some((id, index) => id !== originalIds[index])) {
+        saveTaskOrder(dateStr);
+      }
+    } else if (li.nextElementSibling !== originalNext) {
+      taskList.insertBefore(li, originalNext);
+    }
     if (taskRenderDeferred) renderTasks();
   }
 
@@ -4724,7 +4743,8 @@
     e.preventDefault();
     const li = handle.closest('li');
     taskReorder = {
-      li, originalNext: li.nextElementSibling, pointerId: e.pointerId,
+      li, originalNext: li.nextElementSibling, pointerId: e.pointerId, dateStr: selectedDate,
+      originalIds: Array.from(taskList.children, li => li.dataset.id),
       startY: e.clientY, clientY: e.clientY, frame: null
     };
     taskList.setPointerCapture(e.pointerId);
