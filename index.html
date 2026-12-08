@@ -430,12 +430,14 @@
   .task-column #task-input,
   .task-column #task-date-input,
   .task-column #task-time-input,
+  .task-column #task-end-time-input,
   .task-column #task-detail-input,
   .task-column #task-color-input,
   .add-task-dialog #invite-link,
   .add-task-dialog #task-input,
   .add-task-dialog #task-date-input,
   .add-task-dialog #task-time-input,
+  .add-task-dialog #task-end-time-input,
   .add-task-dialog #task-detail-input,
   .add-task-dialog #task-color-input,
   .add-task-dialog #header-color-input {
@@ -467,10 +469,12 @@
   .task-column #task-input:focus,
   .task-column #task-date-input:focus,
   .task-column #task-time-input:focus,
+  .task-column #task-end-time-input:focus,
   .task-column #task-detail-input:focus,
   .add-task-dialog #task-input:focus,
   .add-task-dialog #task-date-input:focus,
   .add-task-dialog #task-time-input:focus,
+  .add-task-dialog #task-end-time-input:focus,
   .add-task-dialog #task-detail-input:focus {
     border-color: #7ea99a;
   }
@@ -1101,6 +1105,24 @@
     margin-bottom: 14px;
   }
 
+  .task-time-fields {
+    display: flex;
+    flex-wrap: wrap;
+    gap: 10px;
+    flex: 0 1 270px;
+    max-width: 100%;
+  }
+
+  .task-time-fields .field-group {
+    flex: 1 1 130px;
+    min-width: 0;
+  }
+
+  .task-time-fields input {
+    width: 100%;
+    min-width: 0;
+  }
+
   .advanced-settings {
     border: 1px solid var(--border);
     border-radius: 8px;
@@ -1182,7 +1204,8 @@
   }
 
   #task-date-input,
-  #task-time-input {
+  #task-time-input,
+  #task-end-time-input {
     height: 44px;
     padding: 0 14px;
     border-radius: 8px;
@@ -1221,6 +1244,7 @@
   #task-input:focus,
   #task-date-input:focus,
   #task-time-input:focus,
+  #task-end-time-input:focus,
   #task-detail-input:focus {
     border-color: var(--accent);
   }
@@ -1282,6 +1306,39 @@
     align-items: center;
     flex-wrap: wrap;
     gap: 12px;
+  }
+
+  .reorder-handle {
+    flex-shrink: 0;
+    width: 28px;
+    min-height: 36px;
+    padding: 0;
+    border: none;
+    border-radius: 6px;
+    background: transparent;
+    color: inherit;
+    font-size: 1.1rem;
+    cursor: grab;
+    touch-action: none;
+  }
+
+  .reorder-handle:hover {
+    background: rgba(255, 255, 255, 0.1);
+  }
+
+  #task-list.reordering {
+    overflow-anchor: none;
+    cursor: grabbing;
+  }
+
+  #task-list li.reordering-task {
+    outline: 2px solid var(--accent);
+    outline-offset: -2px;
+    border-radius: 6px;
+  }
+
+  .reordering .reorder-handle {
+    cursor: grabbing;
   }
 
   #task-list input[type="checkbox"] {
@@ -1991,9 +2048,15 @@
         <label class="field-label" for="task-date-input">📅 日付を入力</label>
         <input type="date" id="task-date-input">
       </div>
-      <div class="field-group">
-        <label class="field-label" for="task-time-input">⏰ 時間を入力</label>
-        <input type="time" id="task-time-input">
+      <div class="task-time-fields">
+        <div class="field-group">
+          <label class="field-label" for="task-time-input">⏰ 開始時刻</label>
+          <input type="time" id="task-time-input">
+        </div>
+        <div class="field-group">
+          <label class="field-label" for="task-end-time-input">⏰ 終了時刻（任意）</label>
+          <input type="time" id="task-end-time-input">
+        </div>
       </div>
       <div class="field-group">
         <label class="field-label" for="task-color-input">🎨 色分け</label>
@@ -2118,11 +2181,16 @@
   const CATEGORY_ID_PATTERN = /^(?:c[0-9a-f]{8}|work|family|private)$/;
 
   let tasks = [];
+  // Firestore のコミットを待つ間も、ドロップした並び順で表示する。
+  const pendingTaskOrders = new Map();
+  let taskReorder = null;
+  let taskRenderDeferred = false;
   let db = null;
   let tasksCollection = null;
   let settingsDocRef = null;
   let calendarSettingsDocRef = null;
   let localStoreReady = false;
+  let taskSnapshotReceived = false;
   const DEFAULT_CALENDAR_SETTINGS = {
     weekStart: 0,
     weekdayColor: false,
@@ -2153,6 +2221,7 @@
   const taskInput = document.getElementById('task-input');
   const taskDateInput = document.getElementById('task-date-input');
   const taskTimeInput = document.getElementById('task-time-input');
+  const taskEndTimeInput = document.getElementById('task-end-time-input');
   const taskDetailInput = document.getElementById('task-detail-input');
   const taskColorInput = document.getElementById('task-color-input');
   const taskCategorySelect = document.getElementById('task-category-select');
@@ -2397,10 +2466,15 @@
   }
 
   function wrapFirestoreCollection(ref, firestoreFns) {
-    const { doc, addDoc, onSnapshot } = firestoreFns;
+    const { doc, addDoc, onSnapshot, writeBatch } = firestoreFns;
     return {
       add: (data) => addDoc(ref, data),
       doc: (id) => wrapFirestoreDoc(doc(ref, id), firestoreFns),
+      updateBatch: (updates) => {
+        const batch = writeBatch(ref.firestore);
+        for (const [id, data] of updates) batch.update(doc(ref, id), data);
+        return batch.commit();
+      },
       onSnapshot: (next, onError, options) => onSnapshot(
         ref, options || {},
         (snap) => next({
@@ -2482,7 +2556,9 @@
   }
 
   function clearInaccessibleCalendarData() {
+    taskSnapshotReceived = false;
     tasks = [];
+    pendingTaskOrders.clear();
     localStorage.removeItem(LOCAL_TASKS_KEY);
     clearCalendarBackground();
     localStorage.removeItem(LOCAL_BG_FIT_KEY);
@@ -2502,6 +2578,7 @@
       if (dialog.open) dialog.close();
     }
     cancelTouchDrag(taskList.querySelector('.dragging-source'));
+    finishTaskReorder(false);
     renderAll();
   }
 
@@ -2512,6 +2589,7 @@
 
   function subscribeCalendarData() {
     if (!db || calendarId === null) return;
+    taskSnapshotReceived = false;
     const generation = ++calendarSubscriptionGeneration;
     clearTimeout(calendarRetryTimer);
     calendarRetryTimer = null;
@@ -2584,6 +2662,7 @@
 
     subscribeData(tasksCollection, (snap) => {
       tasks = snap.docs.map(d => Object.assign({ id: d.id }, d.data()));
+      taskSnapshotReceived = true;
       renderAll();
     }, '同期エラー:');
 
@@ -2901,6 +2980,7 @@
           calendarSwitchDialog.close();
           return;
         }
+        finishTaskReorder(false);
         session.switchingCalendar = true;
         for (const option of calendarSwitchList.children) option.disabled = true;
         try {
@@ -3771,11 +3851,34 @@
     return true;
   }
 
+  function formatTaskTime(task) {
+    if (!task.time) return '';
+    return task.endTime ? `${task.time}〜${task.endTime}` : task.time;
+  }
+
+  function getTaskOrder(task) {
+    return pendingTaskOrders.get(task.id)?.order ?? task.order;
+  }
+
+  function compareTasksForDay(a, b) {
+    const aOrder = getTaskOrder(a);
+    const bOrder = getTaskOrder(b);
+    const aHasOrder = Number.isFinite(aOrder);
+    const bHasOrder = Number.isFinite(bOrder);
+    if (aHasOrder && bHasOrder) return aOrder - bOrder;
+    if (aHasOrder) return -1;
+    if (bHasOrder) return 1;
+    const aTime = a.time || '';
+    const bTime = b.time || '';
+    return aTime < bTime ? -1 : aTime > bTime ? 1 : 0;
+  }
+
   function buildDayCellTaskChip(t) {
     const item = document.createElement('div');
     item.className = 'day-cell-task' + (t.completed ? ' completed' : '');
     const repeatMark = t.repeat ? '🔁 ' : '';
-    item.textContent = t.time ? `${repeatMark}${t.time} ${t.text}` : `${repeatMark}${t.text}`;
+    const time = formatTaskTime(t);
+    item.textContent = time ? `${repeatMark}${time} ${t.text}` : `${repeatMark}${t.text}`;
     if (t.color) {
       item.style.backgroundColor = t.color;
       item.style.color = getContrastTextColor(t.color);
@@ -3856,7 +3959,7 @@
     if (dayTasks.length > 0) {
       const taskListEl = document.createElement('div');
       taskListEl.className = 'day-cell-tasks';
-      dayTasks.forEach(t => {
+      dayTasks.sort(compareTasksForDay).forEach(t => {
         taskListEl.appendChild(buildDayCellTaskChip(t));
       });
       cell.appendChild(taskListEl);
@@ -3930,15 +4033,9 @@
     }
 
     const dayTasks = tasks.filter(t => taskOccursOnDate(t, dateStr) && isTaskVisibleByCategory(t));
-    // 時刻順に並べる（時刻未設定のものは先頭に）
-    const sortedTasks = dayTasks.slice().sort((a, b) => {
-      if (!a.time && !b.time) return 0;
-      if (!a.time) return -1;
-      if (!b.time) return 1;
-      return a.time < b.time ? -1 : a.time > b.time ? 1 : 0;
-    });
+    dayTasks.sort(compareTasksForDay);
 
-    if (sortedTasks.length === 0) {
+    if (dayTasks.length === 0) {
       const empty = document.createElement('div');
       empty.className = 'day-agenda-empty';
       empty.textContent = '予定がありません';
@@ -3946,7 +4043,7 @@
     } else {
       const list = document.createElement('div');
       list.className = 'day-cell-tasks day-agenda-list';
-      sortedTasks.forEach(t => {
+      dayTasks.forEach(t => {
         list.appendChild(buildDayCellTaskChip(t));
       });
       cell.appendChild(list);
@@ -3978,6 +4075,11 @@
     '</svg>';
 
   function renderTasks() {
+    if (taskReorder) {
+      taskRenderDeferred = true;
+      return;
+    }
+    taskRenderDeferred = false;
     taskList.innerHTML = '';
 
     const visibleTasks = tasks.filter(t => taskOccursOnDate(t, selectedDate) && isTaskVisibleByCategory(t));
@@ -3992,13 +4094,22 @@
       return;
     }
 
-    visibleTasks.forEach(task => {
+    visibleTasks.sort(compareTasksForDay).forEach(task => {
       const li = document.createElement('li');
       li.dataset.id = task.id;
       li.title = findCategory(task.categoryId)?.name || '未分類';
 
       const row = document.createElement('div');
       row.className = 'task-row';
+
+      const reorderHandle = document.createElement('button');
+      reorderHandle.type = 'button';
+      reorderHandle.className = 'reorder-handle';
+      reorderHandle.textContent = '⋮⋮';
+      reorderHandle.title = 'ドラッグして並べ替え';
+      reorderHandle.setAttribute('aria-label', reorderHandle.title);
+      reorderHandle.addEventListener('click', (e) => e.stopPropagation());
+      row.appendChild(reorderHandle);
 
       const avatarColor = task.color || '#6c8cff';
       const avatar = document.createElement('span');
@@ -4024,10 +4135,11 @@
       });
       row.appendChild(span);
 
-      if (task.date) {
+      const time = formatTaskTime(task);
+      if (task.date || time) {
         const dateLabel = document.createElement('span');
         dateLabel.className = 'task-date';
-        dateLabel.textContent = task.time ? `${task.date} ${task.time}` : task.date;
+        dateLabel.textContent = [task.date, time].filter(Boolean).join(' ');
         row.appendChild(dateLabel);
       }
 
@@ -4124,10 +4236,22 @@
     const text = taskInput.value.trim();
     if (!text) return;
 
+    const time = taskTimeInput.value || null;
+    const endTime = taskEndTimeInput.value || null;
+    if (endTime && !time) {
+      alert('終了時刻を設定するには開始時刻も入力してください');
+      return;
+    }
+    if (endTime && endTime <= time) {
+      alert('終了時刻は開始時刻より後にしてください');
+      return;
+    }
+
     const data = {
       text: text,
       date: taskDateInput.value || null,
-      time: taskTimeInput.value || null,
+      time: time,
+      endTime: endTime,
       detail: taskDetailInput.value.trim() || null,
       color: taskColorInput.value,
       repeat: buildRepeatFromInputs()
@@ -4146,6 +4270,7 @@
     taskInput.value = '';
     taskDateInput.value = '';
     taskTimeInput.value = '';
+    taskEndTimeInput.value = '';
     taskDetailInput.value = '';
     resetRepeatInputs();
   }
@@ -4180,6 +4305,7 @@
     taskInput.value = task.text;
     taskDateInput.value = task.date || '';
     taskTimeInput.value = task.time || '';
+    taskEndTimeInput.value = task.endTime || '';
     taskColorInput.value = task.color || '#6c8cff';
     taskCategorySelect.value = findCategory(task.categoryId)?.id || '';
     taskDetailInput.value = task.detail || '';
@@ -4279,6 +4405,7 @@
   categoryFilter.addEventListener('click', (e) => {
     const button = e.target.closest('.category-filter-btn');
     if (!button) return;
+    finishTaskReorder(false);
     const id = button.dataset.categoryId;
     if (id === undefined) selectedCategories.clear();
     else if (selectedCategories.has(id)) selectedCategories.delete(id);
@@ -4297,6 +4424,7 @@
   });
 
   function selectDate(dateStr) {
+    if (selectedDate !== dateStr) finishTaskReorder(false);
     selectedDate = dateStr;
     editingTaskId = null;
     renderCalendar();
@@ -4420,9 +4548,10 @@
       if (original) {
         createTask({
           text: original.text,
-          completed: original.completed,
+          completed: false,
           date: pendingMove.newDate,
           time: original.time || null,
+          endTime: original.endTime || null,
           detail: original.detail || null,
           color: original.color || '#6c8cff',
           categoryId: original.categoryId || null,
@@ -4472,7 +4601,8 @@
       btn.type = 'button';
       btn.className = 'bg-settings-menu-item';
       const repeatMark = t.repeat ? '🔁 ' : '';
-      btn.textContent = t.time ? `${repeatMark}${t.time} ${t.text}` : `${repeatMark}${t.text}`;
+      const time = formatTaskTime(t);
+      btn.textContent = time ? `${repeatMark}${time} ${t.text}` : `${repeatMark}${t.text}`;
       btn.addEventListener('click', () => {
         dayActionDialog.close();
         openEditTaskDialog(t);
@@ -4496,6 +4626,134 @@
     dayActionDate = null;
     dayActionTaskPicker.hidden = true;
     dayActionTaskPicker.innerHTML = '';
+  });
+
+  // --- ドラッグハンドルで選択日のタスクを並べ替え ---
+  function canReorderTasks() {
+    return (localStoreReady || taskSnapshotReceived)
+      && !userProfileSession?.switchingCalendar && canWriteCalendarData();
+  }
+
+  async function saveTaskOrder() {
+    const tasksById = new Map(tasks.map(task => [String(task.id), task]));
+    const orderedTasks = Array.from(taskList.children, li => tasksById.get(li.dataset.id))
+      .filter(task => task && taskOccursOnDate(task, selectedDate) && isTaskVisibleByCategory(task));
+    if (orderedTasks.every((task, order) => getTaskOrder(task) === order)) {
+      renderAll();
+      return;
+    }
+
+    const collection = tasksCollection;
+    if (collection) {
+      const updates = orderedTasks.map((task, order) => [task.id, { order }]);
+      for (const [id, update] of updates) pendingTaskOrders.set(id, update);
+      renderAll();
+      let failed = false;
+      try {
+        await collection.updateBatch(updates);
+      } catch (err) {
+        failed = true;
+        if (!handleCalendarWriteError(err)) console.warn('タスクの並び順の保存に失敗しました', err);
+      }
+      for (const [id, update] of updates) {
+        if (pendingTaskOrders.get(id) === update) pendingTaskOrders.delete(id);
+      }
+      if (failed) renderAll();
+      return;
+    }
+
+    const previousOrders = orderedTasks.map(task => task.order);
+    orderedTasks.forEach((task, order) => {
+      task.order = order;
+    });
+    try {
+      persistLocal();
+    } catch (err) {
+      orderedTasks.forEach((task, index) => {
+        if (previousOrders[index] === undefined) delete task.order;
+        else task.order = previousOrders[index];
+      });
+      console.warn('タスクの並び順の保存に失敗しました', err);
+    }
+    renderAll();
+  }
+
+  function positionReorderedTask(clientY) {
+    const bounds = taskList.getBoundingClientRect();
+    const y = Math.max(bounds.top, Math.min(clientY, bounds.bottom));
+    const { li } = taskReorder;
+    const nextItem = Array.from(taskList.children).find(item => {
+      if (item === li) return false;
+      const rect = item.getBoundingClientRect();
+      return y < rect.top + rect.height / 2;
+    }) || null;
+    if (li.nextElementSibling !== nextItem) taskList.insertBefore(li, nextItem);
+  }
+
+  function scrollTaskReorder() {
+    const { clientY } = taskReorder;
+    const bounds = taskList.getBoundingClientRect();
+    const edge = Math.min(40, bounds.height / 3);
+    const distance = Math.min(clientY - bounds.top, bounds.bottom - clientY);
+    if (edge > 0 && distance < edge) {
+      const direction = clientY < bounds.top + bounds.height / 2 ? -1 : 1;
+      const before = taskList.scrollTop;
+      taskList.scrollTop += direction * Math.ceil(12 * (1 - Math.max(0, distance) / edge));
+      if (taskList.scrollTop !== before) positionReorderedTask(clientY);
+    }
+    taskReorder.frame = requestAnimationFrame(scrollTaskReorder);
+  }
+
+  function finishTaskReorder(commit) {
+    if (!taskReorder) return;
+    const { li, originalNext, pointerId, frame } = taskReorder;
+    taskReorder = null;
+    if (frame !== null) cancelAnimationFrame(frame);
+    if (taskList.hasPointerCapture(pointerId)) taskList.releasePointerCapture(pointerId);
+    taskList.classList.remove('reordering');
+    li.classList.remove('reordering-task');
+    if (commit && frame !== null && canReorderTasks()) saveTaskOrder();
+    else if (li.nextElementSibling !== originalNext) taskList.insertBefore(li, originalNext);
+    if (taskRenderDeferred) renderTasks();
+  }
+
+  taskList.addEventListener('pointerdown', (e) => {
+    const handle = e.target.closest('.reorder-handle');
+    if (!handle || !e.isPrimary || e.button !== 0 || taskReorder || touchDragActive || touchPressTimer) return;
+    if (!canReorderTasks()) return;
+    e.preventDefault();
+    const li = handle.closest('li');
+    taskReorder = {
+      li, originalNext: li.nextElementSibling, pointerId: e.pointerId,
+      startY: e.clientY, clientY: e.clientY, frame: null
+    };
+    taskList.setPointerCapture(e.pointerId);
+    taskList.classList.add('reordering');
+    li.classList.add('reordering-task');
+  });
+
+  taskList.addEventListener('pointermove', (e) => {
+    if (e.pointerId !== taskReorder?.pointerId) return;
+    if (taskReorder.frame === null && Math.abs(e.clientY - taskReorder.startY) < 4) return;
+    taskReorder.clientY = e.clientY;
+    positionReorderedTask(e.clientY);
+    if (taskReorder.frame === null) taskReorder.frame = requestAnimationFrame(scrollTaskReorder);
+  });
+
+  taskList.addEventListener('pointerup', (e) => {
+    if (e.pointerId === taskReorder?.pointerId) finishTaskReorder(true);
+  });
+
+  for (const type of ['pointercancel', 'lostpointercapture']) {
+    taskList.addEventListener(type, (e) => {
+      if (e.pointerId === taskReorder?.pointerId) finishTaskReorder(false);
+    });
+  }
+
+  document.addEventListener('keydown', (e) => {
+    if (e.key !== 'Escape' || !taskReorder) return;
+    e.preventDefault();
+    finishTaskReorder(false);
   });
 
   // --- スマホ向け：タスク一覧を長押し→スライドでカレンダーの日付に移動 ---
@@ -4609,6 +4867,7 @@
   }
 
   taskList.addEventListener('pointerdown', (e) => {
+    if (taskReorder) return;
     if (e.pointerType !== 'touch' && e.pointerType !== 'pen') return;
 
     const li = e.target.closest('li');
@@ -4709,6 +4968,7 @@
   }
 
   prevMonthBtn.addEventListener('click', () => {
+    finishTaskReorder(false);
     if (viewMode === 'week') {
       shiftSelectedDateByDays(-7);
     } else if (viewMode === 'day') {
@@ -4726,6 +4986,7 @@
   });
 
   nextMonthBtn.addEventListener('click', () => {
+    finishTaskReorder(false);
     if (viewMode === 'week') {
       shiftSelectedDateByDays(7);
     } else if (viewMode === 'day') {
@@ -4743,6 +5004,7 @@
   });
 
   todayBtn.addEventListener('click', () => {
+    finishTaskReorder(false);
     viewYear = today.getFullYear();
     viewMonth = today.getMonth();
     selectedDate = todayStr();
