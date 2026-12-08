@@ -1123,6 +1123,10 @@
     min-width: 0;
   }
 
+  .task-color-category-fields {
+    display: contents;
+  }
+
   .advanced-settings {
     border: 1px solid var(--border);
     border-radius: 8px;
@@ -1845,8 +1849,30 @@
       width: 100%;
     }
 
+    .task-color-category-fields {
+      display: flex;
+      width: 100%;
+      align-items: flex-end;
+      gap: 10px;
+    }
+
+    .field-group-color {
+      width: auto;
+      flex: 0 0 auto;
+    }
+
+    .field-group-category {
+      width: auto;
+      flex: 1 1 0;
+      min-width: 0;
+    }
+
     #task-color-input {
       align-self: flex-start;
+    }
+
+    #task-category-select {
+      width: 100%;
     }
 
     .add-task-dialog {
@@ -2120,19 +2146,21 @@
           <input type="time" id="task-time-input">
         </div>
         <div class="field-group">
-          <label class="field-label" for="task-end-time-input">⏰ 終了時刻（任意）</label>
+          <label class="field-label" for="task-end-time-input">⏰ 終了時刻</label>
           <input type="time" id="task-end-time-input">
         </div>
       </div>
-      <div class="field-group">
-        <label class="field-label" for="task-color-input">🎨 色分け</label>
-        <input type="color" id="task-color-input" value="#6c8cff" title="タスクの色">
-      </div>
-      <div class="field-group">
-        <label class="field-label" for="task-category-select">🏷 カテゴリ</label>
-        <select id="task-category-select">
-          <option value="">未分類</option>
-        </select>
+      <div class="task-color-category-fields">
+        <div class="field-group field-group-color">
+          <label class="field-label" for="task-color-input">🎨 色分け</label>
+          <input type="color" id="task-color-input" value="#6c8cff" title="タスクの色">
+        </div>
+        <div class="field-group field-group-category">
+          <label class="field-label" for="task-category-select">🏷 カテゴリ</label>
+          <select id="task-category-select">
+            <option value="">未分類</option>
+          </select>
+        </div>
       </div>
     </div>
     <div class="field-group field-group-wide">
