@@ -2363,6 +2363,10 @@
     return false;
   }
 
+  function isTaskStoreReady() {
+    return localStoreReady || taskSnapshotReceived;
+  }
+
   function handleCalendarWriteError(err) {
     if (err?.code !== 'permission-denied') return false;
     alertCalendarWriteDenied();
@@ -2455,7 +2459,7 @@
         return { exists: snap.exists(), data: () => snap.data() };
       },
       set: (data, options) => (options ? setDoc(ref, data, options) : setDoc(ref, data)),
-      update: (data) => updateDoc(ref, data),
+      update: (...args) => updateDoc(ref, ...args),
       delete: () => deleteDoc(ref),
       onSnapshot: (next, onError, options) => onSnapshot(
         ref, options || {},
@@ -3884,9 +3888,15 @@
     };
   }
 
-  function buildDayCellTaskChip(t) {
+  function isTaskCompletedOn(task, dateStr) {
+    if (!task.repeat) return !!task.completed;
+    const { completedDates } = task;
+    return !!completedDates && typeof completedDates === 'object' && completedDates[dateStr] === true;
+  }
+
+  function buildDayCellTaskChip(t, dateStr) {
     const item = document.createElement('div');
-    item.className = 'day-cell-task' + (t.completed ? ' completed' : '');
+    item.className = 'day-cell-task' + (isTaskCompletedOn(t, dateStr) ? ' completed' : '');
     const repeatMark = t.repeat ? '🔁 ' : '';
     const time = formatTaskTime(t);
     item.textContent = time ? `${repeatMark}${time} ${t.text}` : `${repeatMark}${t.text}`;
@@ -3971,7 +3981,7 @@
       const taskListEl = document.createElement('div');
       taskListEl.className = 'day-cell-tasks';
       dayTasks.sort(compareTasksForDay(dateStr)).forEach(t => {
-        taskListEl.appendChild(buildDayCellTaskChip(t));
+        taskListEl.appendChild(buildDayCellTaskChip(t, dateStr));
       });
       cell.appendChild(taskListEl);
     }
@@ -4055,7 +4065,7 @@
       const list = document.createElement('div');
       list.className = 'day-cell-tasks day-agenda-list';
       dayTasks.forEach(t => {
-        list.appendChild(buildDayCellTaskChip(t));
+        list.appendChild(buildDayCellTaskChip(t, dateStr));
       });
       cell.appendChild(list);
     }
@@ -4129,16 +4139,17 @@
       avatar.style.backgroundColor = avatarColor;
       avatar.style.color = getContrastTextColor(avatarColor);
 
+      const completed = isTaskCompletedOn(task, selectedDate);
       const checkbox = document.createElement('input');
       checkbox.type = 'checkbox';
-      checkbox.checked = task.completed;
+      checkbox.checked = completed;
       checkbox.className = 'toggle-checkbox';
 
       row.appendChild(avatar);
       row.appendChild(checkbox);
 
       const span = document.createElement('span');
-      span.className = 'task-text' + (task.completed ? ' completed' : '');
+      span.className = 'task-text' + (completed ? ' completed' : '');
       span.textContent = task.repeat ? `🔁 ${task.text}` : task.text;
       span.title = 'ダブルクリックで編集';
       span.addEventListener('dblclick', () => {
@@ -4354,15 +4365,40 @@
     return bestCount >= 3 ? bestColor : null;
   }
 
-  function toggleTask(id) {
-    if (!canWriteCalendarData()) {
+  async function toggleTask(id, completed) {
+    if (!isTaskStoreReady() || !canWriteCalendarData()) {
       renderTasks();
       return;
     }
     const task = tasks.find(t => t.id === id);
-    if (task) {
-      patchTask(id, { completed: !task.completed });
+    if (!task) return;
+
+    const dateStr = selectedDate;
+    if (tasksCollection) {
+      if (!task.repeat) return patchTask(id, { completed });
+
+      const { FieldPath, deleteField } = firestoreSdk;
+      return tasksCollection.doc(id).update(new FieldPath('completedDates', dateStr), completed ? true : deleteField())
+        .catch(handleTaskWriteError);
     }
+
+    const field = task.repeat ? 'completedDates' : 'completed';
+    const previousValue = task[field];
+    if (task.repeat) {
+      task.completedDates = Object.assign({}, previousValue);
+      if (completed) task.completedDates[dateStr] = true;
+      else delete task.completedDates[dateStr];
+    } else {
+      task.completed = completed;
+    }
+    try {
+      persistLocal();
+    } catch (err) {
+      if (previousValue === undefined) delete task[field];
+      else task[field] = previousValue;
+      throw err;
+    }
+    renderAll();
   }
 
   function deleteTask(id) {
@@ -4479,13 +4515,18 @@
     addBtn.textContent = '＋ 追加';
   });
 
-  taskList.addEventListener('click', (e) => {
+  taskList.addEventListener('click', async (e) => {
     const li = e.target.closest('li');
     if (!li || !li.dataset.id) return;
     const id = li.dataset.id;
 
     if (e.target.classList.contains('toggle-checkbox')) {
-      toggleTask(id);
+      try {
+        await toggleTask(id, e.target.checked);
+      } catch (err) {
+        console.warn('タスクの完了状態の保存に失敗しました', err);
+        renderAll();
+      }
     } else if (e.target.classList.contains('delete-btn')) {
       deleteTask(id);
     }
@@ -4641,7 +4682,7 @@
 
   // --- ドラッグハンドルで選択日のタスクを並べ替え ---
   function canReorderTasks() {
-    return (localStoreReady || taskSnapshotReceived)
+    return isTaskStoreReady()
       && !userProfileSession?.switchingCalendar && canWriteCalendarData();
   }
 
