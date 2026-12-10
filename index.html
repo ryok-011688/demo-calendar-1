@@ -134,7 +134,6 @@
     display: flex;
     flex-direction: column;
     min-width: 220px;
-    background: #1e1f23;
     border: 1px solid var(--border);
     border-radius: 8px;
     padding: 4px;
@@ -418,7 +417,6 @@
     color: #e6ded1;
   }
 
-  .task-column .panel-title,
   .add-task-dialog .panel-title {
     color: #e6ded1;
   }
@@ -427,12 +425,6 @@
     color: #a89d8c;
   }
 
-  .task-column #task-input,
-  .task-column #task-date-input,
-  .task-column #task-time-input,
-  .task-column #task-end-time-input,
-  .task-column #task-detail-input,
-  .task-column #task-color-input,
   .add-task-dialog #invite-link,
   .add-task-dialog #task-input,
   .add-task-dialog #task-date-input,
@@ -466,11 +458,6 @@
     border-color: rgba(230, 222, 209, 0.35);
   }
 
-  .task-column #task-input:focus,
-  .task-column #task-date-input:focus,
-  .task-column #task-time-input:focus,
-  .task-column #task-end-time-input:focus,
-  .task-column #task-detail-input:focus,
   .add-task-dialog #task-input:focus,
   .add-task-dialog #task-date-input:focus,
   .add-task-dialog #task-time-input:focus,
@@ -479,18 +466,14 @@
     border-color: #7ea99a;
   }
 
-  .task-column .advanced-settings,
   .add-task-dialog .advanced-settings {
     border-color: #3d3a35;
   }
 
-  .task-column .advanced-settings summary,
   .add-task-dialog .advanced-settings summary {
     color: #a89d8c;
   }
 
-  .task-column .repeat-settings select,
-  .task-column .repeat-settings input[type="number"],
   .add-task-dialog .repeat-settings select,
   .add-task-dialog .repeat-settings input[type="number"] {
     background: #221f1d;
@@ -498,26 +481,21 @@
     color: #e6ded1;
   }
 
-  .task-column .repeat-settings select:focus,
-  .task-column .repeat-settings input[type="number"]:focus,
   .add-task-dialog .repeat-settings select:focus,
   .add-task-dialog .repeat-settings input[type="number"]:focus {
     border-color: #7ea99a;
   }
 
-  .task-column .weekday-checkboxes label,
   .add-task-dialog .weekday-checkboxes label {
     border-color: #3d3a35;
     color: #e6ded1;
   }
 
-  .task-column #add-btn,
   .add-task-dialog #add-btn {
     background: #7ea99a;
     color: #1c1b19;
   }
 
-  .task-column #add-btn:hover,
   .add-task-dialog #add-btn:hover {
     background: #93bcae;
   }
@@ -538,22 +516,11 @@
     color: #e6ded1;
   }
 
-  .task-column .edit-save-btn {
-    background: #7ea99a;
-    color: #1c1b19;
-  }
-
-  .task-column .edit-save-btn:hover {
-    background: #93bcae;
-  }
-
-  .task-column .edit-cancel-btn,
   .add-task-dialog .edit-cancel-btn {
     border-color: #3d3a35;
     color: #a89d8c;
   }
 
-  .task-column .edit-cancel-btn:hover,
   .add-task-dialog .edit-cancel-btn:hover {
     background: #3d3a35;
   }
@@ -636,11 +603,6 @@
     display: flex;
     align-items: center;
     gap: 10px;
-  }
-
-  .today-btn {
-    padding: 6px 12px;
-    font-size: 0.85rem;
   }
 
   .month-nav-btn {
@@ -763,7 +725,6 @@
   .weekday {
     text-align: center;
     font-size: 0.95rem;
-    color: var(--text-muted);
     padding: 4px 0;
   }
 
@@ -793,10 +754,6 @@
     position: relative;
     padding: 6px;
     overflow: hidden;
-  }
-
-  .day-cell:hover {
-    background: var(--border);
   }
 
   .day-cell.empty {
@@ -842,12 +799,6 @@
 
   .day-cell.selected.holiday-text .day-number {
     color: #fff;
-  }
-
-  .day-cell.selected {
-    background: var(--selected-bg);
-    color: #fff;
-    text-shadow: 0 1px 2px rgba(0, 0, 0, 0.45);
   }
 
   .day-cell-header {
@@ -924,7 +875,6 @@
     font-size: 0.72rem;
     padding: 1px 5px;
     border-radius: 4px;
-    background: rgba(108, 140, 255, 0.25);
     white-space: nowrap;
     overflow: hidden;
     text-overflow: ellipsis;
@@ -1018,12 +968,6 @@
     overflow: hidden;
     text-overflow: ellipsis;
     animation: drag-ghost-pop 0.22s cubic-bezier(0.34, 1.56, 0.64, 1);
-  }
-
-  .day-cell.selected .day-cell-task {
-    background: rgba(46, 90, 20, 0.62);
-    color: #fff;
-    text-shadow: none;
   }
 
   .filter-row-top {
@@ -1137,7 +1081,6 @@
     cursor: pointer;
     font-size: 0.85rem;
     font-weight: 600;
-    color: var(--text-muted);
     outline: none;
   }
 
@@ -1157,15 +1100,8 @@
     padding: 0 10px;
     border-radius: 8px;
     border: 1px solid var(--border);
-    background: #1e1f23;
-    color: var(--text);
     font-size: 0.9rem;
     outline: none;
-  }
-
-  .repeat-settings select:focus,
-  .repeat-settings input[type="number"]:focus {
-    border-color: var(--accent);
   }
 
   .weekday-checkboxes {
@@ -1201,8 +1137,6 @@
     padding: 0 14px;
     border-radius: 8px;
     border: 1px solid var(--border);
-    background: #1e1f23;
-    color: var(--text);
     font-size: 1.05rem;
     outline: none;
   }
@@ -1214,8 +1148,6 @@
     padding: 0 14px;
     border-radius: 8px;
     border: 1px solid var(--border);
-    background: #1e1f23;
-    color: var(--text);
     font-size: 1rem;
     outline: none;
     color-scheme: dark;
@@ -1226,8 +1158,6 @@
     padding: 12px 14px;
     border-radius: 8px;
     border: 1px solid var(--border);
-    background: #1e1f23;
-    color: var(--text);
     font-size: 0.95rem;
     font-family: inherit;
     resize: vertical;
@@ -1241,16 +1171,7 @@
     padding: 2px;
     border-radius: 8px;
     border: 1px solid var(--border);
-    background: #1e1f23;
     cursor: pointer;
-  }
-
-  #task-input:focus,
-  #task-date-input:focus,
-  #task-time-input:focus,
-  #task-end-time-input:focus,
-  #task-detail-input:focus {
-    border-color: var(--accent);
   }
 
   #add-btn {
@@ -1258,14 +1179,8 @@
     padding: 0 20px;
     border: none;
     border-radius: 8px;
-    background: var(--accent);
-    color: #fff;
     font-size: 1.05rem;
     cursor: pointer;
-  }
-
-  #add-btn:hover {
-    background: var(--accent-hover);
   }
 
   /* --- タスク一覧（右下） --- */
@@ -1293,8 +1208,7 @@
     user-select: none;
   }
 
-  #task-list li input,
-  #task-list li textarea {
+  #task-list li input {
     touch-action: auto;
     -webkit-touch-callout: default;
     -webkit-user-select: text;
@@ -1348,7 +1262,6 @@
   #task-list input[type="checkbox"] {
     width: 20px;
     height: 20px;
-    accent-color: var(--accent);
     cursor: pointer;
     flex-shrink: 0;
   }
@@ -1375,7 +1288,6 @@
 
   .task-text.completed {
     text-decoration: line-through;
-    color: var(--text-muted);
   }
 
   .edit-save-btn,
@@ -1400,49 +1312,31 @@
   .edit-cancel-btn {
     background: transparent;
     border: 1px solid var(--border);
-    color: var(--text-muted);
-  }
-
-  .edit-cancel-btn:hover {
-    background: var(--border);
   }
 
   .task-date {
     font-size: 0.85rem;
-    color: var(--text-muted);
     white-space: nowrap;
   }
 
   .edit-btn {
     border: 1px solid var(--accent);
     background: transparent;
-    color: var(--accent);
     font-size: 0.85rem;
     font-weight: 600;
     cursor: pointer;
     padding: 6px 12px;
     border-radius: 6px;
-  }
-
-  .edit-btn:hover {
-    color: #fff;
-    background: var(--accent);
   }
 
   .delete-btn {
     border: 1px solid var(--danger);
     background: transparent;
-    color: var(--danger);
     font-size: 0.85rem;
     font-weight: 600;
     cursor: pointer;
     padding: 6px 12px;
     border-radius: 6px;
-  }
-
-  .delete-btn:hover {
-    color: #fff;
-    background: var(--danger);
   }
 
   .edit-btn .btn-icon,
@@ -1460,14 +1354,12 @@
     margin: 0;
     margin-left: 76px;
     font-size: 0.85rem;
-    color: var(--text-muted);
     white-space: pre-wrap;
     word-break: break-word;
   }
 
   .empty-message {
     text-align: center;
-    color: var(--text-muted);
     padding: 16px 0;
   }
 
@@ -1573,12 +1465,8 @@
     }
 
     .day-cell-tasks:not(.day-agenda-list) {
-      display: flex;
-      flex-direction: column;
       flex-wrap: wrap;
       align-content: flex-start;
-      gap: 2px;
-      overflow: hidden;
       overflow: clip;
       min-height: 0;
     }
@@ -1593,8 +1481,6 @@
 
     .day-cell-tasks:not(.day-agenda-list) > .day-cell-task {
       flex: 0 0 auto;
-      width: 100%;
-      box-sizing: border-box;
     }
 
     .day-agenda {
@@ -1675,13 +1561,11 @@
     .calendar-panel {
       flex: 7;
       width: 100%;
-      min-height: 0;
     }
 
     .task-column {
       flex: 3;
       width: 100%;
-      min-height: 0;
     }
 
     .calendar-header {
@@ -1746,10 +1630,6 @@
       display: none;
     }
 
-    #task-list {
-      min-height: 0;
-    }
-
     #task-list li[data-id] {
       padding: 10px 4px 10px 6px;
       border-left: 4px solid var(--task-color);
@@ -1797,7 +1677,6 @@
       grid-column: 3;
       grid-row: 2;
       font-size: 0.8rem;
-      white-space: nowrap;
     }
 
     .task-detail {
@@ -2354,10 +2233,8 @@
   const bgPositionSelect = document.getElementById('bg-position-select');
   const openReadOtherCalendarBtn = document.getElementById('open-read-other-calendar-btn');
   const readOtherCalendarDialog = document.getElementById('read-other-calendar-dialog');
-  const readOtherCalendarCloseBtn = document.getElementById('read-other-calendar-close-btn');
   const openGoogleCalendarBtn = document.getElementById('open-google-calendar-btn');
   const googleCalendarDialog = document.getElementById('google-calendar-dialog');
-  const googleCalendarCloseBtn = document.getElementById('google-calendar-close-btn');
   const googleCalendarLoginBtn = document.getElementById('google-calendar-login-btn');
   const googleCalendarResult = document.getElementById('google-calendar-result');
   const headerSettingsBtn = document.getElementById('header-settings-btn');
@@ -2390,13 +2267,10 @@
   const authSignOutBtn = document.getElementById('auth-sign-out-btn');
   const openBgPhotoDialogBtn = document.getElementById('open-bg-photo-dialog-btn');
   const bgPhotoSettingsDialog = document.getElementById('bg-photo-settings-dialog');
-  const bgPhotoSettingsCloseBtn = document.getElementById('bg-photo-settings-close-btn');
   const bgFitDialog = document.getElementById('bg-fit-dialog');
-  const bgFitDoneBtn = document.getElementById('bg-fit-done-btn');
   const weekdayRowEl = document.getElementById('weekday-row');
   const weekdaySettingsBtn = document.getElementById('weekday-settings-btn');
   const weekdaySettingsDialog = document.getElementById('weekday-settings-dialog');
-  const weekdaySettingsCloseBtn = document.getElementById('weekday-settings-close-btn');
   const categorySettingsBtn = document.getElementById('category-settings-btn');
   const categorySettingsDialog = document.getElementById('category-settings-dialog');
   const categorySettingsForm = document.getElementById('category-settings-form');
@@ -2404,7 +2278,6 @@
   const categorySettingsAddBtn = document.getElementById('category-settings-add-btn');
   const categorySettingsError = document.getElementById('category-settings-error');
   const categorySettingsSaveBtn = document.getElementById('category-settings-save-btn');
-  const categorySettingsCancelBtn = document.getElementById('category-settings-cancel-btn');
   const weekStartSelect = document.getElementById('week-start-select');
   const weekdayColorToggle = document.getElementById('weekday-color-toggle');
   const weekdayBgToggle = document.getElementById('weekday-bg-toggle');
@@ -2413,10 +2286,8 @@
   const headerColorInput = document.getElementById('header-color-input');
   const addTaskDialog = document.getElementById('add-task-dialog');
   const addTaskDialogTitle = document.getElementById('add-task-dialog-title');
-  const addDialogCancelBtn = document.getElementById('add-dialog-cancel-btn');
   const openAddDialogBtn = document.getElementById('open-add-dialog-btn');
   const moveCopyDialog = document.getElementById('move-copy-dialog');
-  const moveCopyCancelBtn = document.getElementById('move-copy-cancel-btn');
   const moveCopyCopyBtn = document.getElementById('move-copy-copy-btn');
   const moveCopyMoveBtn = document.getElementById('move-copy-move-btn');
   let pendingMove = null;
@@ -2425,7 +2296,6 @@
   const dayActionNewBtn = document.getElementById('day-action-new-btn');
   const dayActionEditBtn = document.getElementById('day-action-edit-btn');
   const dayActionTaskPicker = document.getElementById('day-action-task-picker');
-  const dayActionCancelBtn = document.getElementById('day-action-cancel-btn');
   let dayActionDate = null;
   let colorManuallySet = false;
 
@@ -2546,12 +2416,8 @@
   // 既存コードは「db.collection(path)」「db.doc(path)」という単純な形のAPIを前提に書かれているため、
   // Firestoreの実際の関数呼び出しをその形に合わせて薄くラップする。
   function wrapFirestoreDoc(ref, firestoreFns) {
-    const { getDoc, setDoc, updateDoc, deleteDoc, onSnapshot } = firestoreFns;
+    const { setDoc, updateDoc, deleteDoc, onSnapshot } = firestoreFns;
     return {
-      get: async () => {
-        const snap = await getDoc(ref);
-        return { exists: snap.exists(), data: () => snap.data() };
-      },
       set: (data, options) => (options ? setDoc(ref, data, options) : setDoc(ref, data)),
       update: (...args) => updateDoc(ref, ...args),
       delete: () => deleteDoc(ref),
@@ -2686,7 +2552,7 @@
   }
 
   function subscribeCalendarData() {
-    if (!db || calendarId === null) return;
+    if (!db) return;
     taskSnapshotReceived = false;
     const generation = ++calendarSubscriptionGeneration;
     clearTimeout(calendarRetryTimer);
@@ -3194,7 +3060,7 @@
       alert('オフラインのため登録できません。通信が回復してからお試しください。');
       return;
     }
-    if (!confirm('このカレンダー（main）をあなたのGoogleアカウントの所有として登録します。今後、他の人に使ってもらうには招待が必要になります（招待機能は今後追加予定）。登録しますか？')) return;
+    if (!confirm('このカレンダー（main）をあなたのGoogleアカウントの所有として登録します。今後、他の人に使ってもらうには招待が必要になります。登録しますか？')) return;
     if (!currentUser || calendarId !== 'main' || !firestoreSdk) return;
 
     const { uid, displayName } = currentUser;
@@ -3205,7 +3071,7 @@
       // 複数人が同時に登録しても、先に作成された所有者を上書きしない。
       const registered = await runTransaction(firestoreDbInstance, async (transaction) => {
         const snap = await transaction.get(ref);
-        if (currentUser?.uid !== uid || calendarId !== 'main') return null;
+        if (currentUser?.uid !== uid) return null;
         if (snap.exists()) return false;
 
         transaction.set(ref, {
@@ -3382,7 +3248,6 @@
         }
       });
     } catch (err) {
-      clearTimeout(authStateTimer);
       handleAuthInitError(err);
     }
   }
@@ -3501,34 +3366,24 @@
     }
     let a11 = getLunarMonth11(yy, JAPAN_TIME_ZONE);
     let b11 = a11;
-    let lunarYear;
     if (a11 >= monthStart) {
-      lunarYear = yy;
       a11 = getLunarMonth11(yy - 1, JAPAN_TIME_ZONE);
     } else {
-      lunarYear = yy + 1;
       b11 = getLunarMonth11(yy + 1, JAPAN_TIME_ZONE);
     }
     const lunarDay = dayNumber - monthStart + 1;
     const diff = lunarINT((monthStart - a11) / 29);
-    let lunarLeap = 0;
     let lunarMonth = diff + 11;
     if (b11 - a11 > 365) {
       const leapMonthDiff = getLeapMonthOffset(a11, JAPAN_TIME_ZONE);
       if (diff >= leapMonthDiff) {
         lunarMonth = diff + 10;
-        if (diff === leapMonthDiff) {
-          lunarLeap = 1;
-        }
       }
     }
     if (lunarMonth > 12) {
       lunarMonth -= 12;
     }
-    if (lunarMonth >= 11 && diff < 4) {
-      lunarYear -= 1;
-    }
-    return { day: lunarDay, month: lunarMonth, year: lunarYear, leap: lunarLeap === 1 };
+    return { day: lunarDay, month: lunarMonth };
   }
 
   const ROKUYO_NAMES = ['大安', '赤口', '先勝', '友引', '先負', '仏滅'];
@@ -3894,13 +3749,11 @@
         const next = new Date(d);
         next.setDate(next.getDate() + 1);
         const nextStr = formatDate(next.getFullYear(), next.getMonth(), next.getDate());
-        const prevOfNext = new Date(next);
-        prevOfNext.setDate(prevOfNext.getDate() - 1);
         if (!base[nextStr] && next.getDay() !== 0) {
           const afterNext = new Date(next);
           afterNext.setDate(afterNext.getDate() + 1);
           const afterNextStr = formatDate(afterNext.getFullYear(), afterNext.getMonth(), afterNext.getDate());
-          if (base[dateStr] && base[afterNextStr]) {
+          if (base[afterNextStr]) {
             result[nextStr] = '国民の休日';
           }
         }
@@ -3954,6 +3807,12 @@
     return task.endTime ? `${task.time}〜${task.endTime}` : task.time;
   }
 
+  function formatTaskLabel(task) {
+    const repeatMark = task.repeat ? '🔁 ' : '';
+    const time = formatTaskTime(task);
+    return time ? `${repeatMark}${time} ${task.text}` : `${repeatMark}${task.text}`;
+  }
+
   function getTaskOrder(task, dateStr) {
     const pending = pendingTaskOrders.get(`${task.id}|${dateStr}`);
     if (Number.isFinite(pending?.order)) return pending.order;
@@ -3991,9 +3850,7 @@
   function buildDayCellTaskChip(t, dateStr) {
     const item = document.createElement('div');
     item.className = 'day-cell-task' + (isTaskCompletedOn(t, dateStr) ? ' completed' : '');
-    const repeatMark = t.repeat ? '🔁 ' : '';
-    const time = formatTaskTime(t);
-    item.textContent = time ? `${repeatMark}${time} ${t.text}` : `${repeatMark}${t.text}`;
+    item.textContent = formatTaskLabel(t);
     if (t.color) {
       item.style.backgroundColor = t.color;
       item.style.color = getContrastTextColor(t.color);
@@ -4264,7 +4121,6 @@
         }
         if (time) {
           const timeLabel = document.createElement('span');
-          timeLabel.className = 'task-date-time';
           timeLabel.textContent = time;
           dateLabel.appendChild(timeLabel);
         }
@@ -4341,24 +4197,6 @@
     return base;
   }
 
-  function resetRepeatInputs() {
-    taskRepeatSelect.value = 'none';
-    weekdayCheckboxes.forEach(cb => { cb.checked = false; });
-    taskRepeatMonthday.value = '';
-    taskRepeatInterval.value = '';
-    taskRepeatWeekInterval.value = '1';
-    taskRepeatMonthInterval.value = '1';
-    taskRepeatEndSelect.value = 'none';
-    taskRepeatEndDate.value = '';
-    taskRepeatEndCount.value = '';
-    repeatWeekdayGroup.hidden = true;
-    repeatMonthdayGroup.hidden = true;
-    repeatCustomGroup.hidden = true;
-    repeatEndGroup.hidden = true;
-    repeatEndDateGroup.hidden = true;
-    repeatEndCountGroup.hidden = true;
-  }
-
   async function addTask() {
     if (!canWriteCalendarData()) return;
     const text = taskInput.value.trim();
@@ -4400,7 +4238,7 @@
     taskTimeInput.value = '';
     taskEndTimeInput.value = '';
     taskDetailInput.value = '';
-    resetRepeatInputs();
+    applyRepeatToInputs(null);
   }
 
   function applyRepeatToInputs(repeat) {
@@ -4600,18 +4438,8 @@
 
   addBtn.addEventListener('click', addTask);
 
-  addDialogCancelBtn.addEventListener('click', () => {
-    addTaskDialog.close();
-  });
-
   openAddDialogBtn.addEventListener('click', () => {
     openAddTaskDialog(selectedDate);
-  });
-
-  addTaskDialog.addEventListener('click', (e) => {
-    if (e.target === addTaskDialog) {
-      addTaskDialog.close();
-    }
   });
 
   addTaskDialog.addEventListener('close', () => {
@@ -4721,17 +4549,6 @@
     moveCopyDialog.close();
   });
 
-  moveCopyCancelBtn.addEventListener('click', () => {
-    pendingMove = null;
-    moveCopyDialog.close();
-  });
-
-  moveCopyDialog.addEventListener('click', (e) => {
-    if (e.target === moveCopyDialog) {
-      moveCopyDialog.close();
-    }
-  });
-
   moveCopyDialog.addEventListener('close', () => {
     pendingMove = null;
   });
@@ -4758,9 +4575,7 @@
       const btn = document.createElement('button');
       btn.type = 'button';
       btn.className = 'bg-settings-menu-item';
-      const repeatMark = t.repeat ? '🔁 ' : '';
-      const time = formatTaskTime(t);
-      btn.textContent = time ? `${repeatMark}${time} ${t.text}` : `${repeatMark}${t.text}`;
+      btn.textContent = formatTaskLabel(t);
       btn.addEventListener('click', () => {
         dayActionDialog.close();
         openEditTaskDialog(t);
@@ -4769,16 +4584,6 @@
     });
     dayActionTaskPicker.hidden = dayTasks.length === 0;
   }
-
-  dayActionCancelBtn.addEventListener('click', () => {
-    dayActionDialog.close();
-  });
-
-  dayActionDialog.addEventListener('click', (e) => {
-    if (e.target === dayActionDialog) {
-      dayActionDialog.close();
-    }
-  });
 
   dayActionDialog.addEventListener('close', () => {
     dayActionDate = null;
@@ -4983,7 +4788,6 @@
   function startTouchDrag(li, taskText, x, y) {
     touchDragActive = true;
     li.classList.add('dragging-source');
-    li.style.touchAction = 'none';
 
     // カレンダーが見えるようページ最上部までスクロールしてから、ページ全体を固定する
     window.scrollTo(0, 0);
@@ -5004,7 +4808,6 @@
     const cell = updateTouchDragTarget(x, y);
     clearDragOverCells();
     li.classList.remove('dragging-source');
-    li.style.touchAction = '';
     unlockPageScroll();
     if (touchDragGhost) {
       touchDragGhost.remove();
@@ -5021,7 +4824,6 @@
     if (touchDragActive) {
       if (li) {
         li.classList.remove('dragging-source');
-        li.style.touchAction = '';
       }
       unlockPageScroll();
       clearDragOverCells();
@@ -5134,41 +4936,26 @@
     }
   }
 
-  prevMonthBtn.addEventListener('click', () => {
+  function navigateCalendar(direction) {
     finishTaskReorder(false);
     if (viewMode === 'week') {
-      shiftSelectedDateByDays(-7);
+      shiftSelectedDateByDays(7 * direction);
     } else if (viewMode === 'day') {
-      shiftSelectedDateByDays(-1);
+      shiftSelectedDateByDays(direction);
     } else {
-      viewMonth--;
-      if (viewMonth < 0) {
-        viewMonth = 11;
-        viewYear--;
+      viewMonth += direction;
+      if (viewMonth < 0 || viewMonth > 11) {
+        viewMonth = (viewMonth + 12) % 12;
+        viewYear += direction;
       }
       moveSelectedDateToViewMonth();
     }
     renderCalendar();
     renderTasks();
-  });
+  }
 
-  nextMonthBtn.addEventListener('click', () => {
-    finishTaskReorder(false);
-    if (viewMode === 'week') {
-      shiftSelectedDateByDays(7);
-    } else if (viewMode === 'day') {
-      shiftSelectedDateByDays(1);
-    } else {
-      viewMonth++;
-      if (viewMonth > 11) {
-        viewMonth = 0;
-        viewYear++;
-      }
-      moveSelectedDateToViewMonth();
-    }
-    renderCalendar();
-    renderTasks();
-  });
+  prevMonthBtn.addEventListener('click', () => navigateCalendar(-1));
+  nextMonthBtn.addEventListener('click', () => navigateCalendar(1));
 
   todayBtn.addEventListener('click', () => {
     finishTaskReorder(false);
@@ -5229,13 +5016,25 @@
     }
   });
 
-  for (const [dialog, closeBtnId] of [
+  for (const [dialog, closeBtnId, beforeButtonClose] of [
     [calendarSwitchDialog, 'calendar-switch-close-btn'],
     [calendarInviteLinkDialog, 'calendar-invite-link-close-btn'],
     [calendarMembersDialog, 'calendar-members-close-btn'],
-    [calendarInviteJoinDialog, 'calendar-invite-later-btn']
+    [calendarInviteJoinDialog, 'calendar-invite-later-btn'],
+    [addTaskDialog, 'add-dialog-cancel-btn'],
+    [moveCopyDialog, 'move-copy-cancel-btn', () => { pendingMove = null; }],
+    [dayActionDialog, 'day-action-cancel-btn'],
+    [readOtherCalendarDialog, 'read-other-calendar-close-btn'],
+    [googleCalendarDialog, 'google-calendar-close-btn'],
+    [bgPhotoSettingsDialog, 'bg-photo-settings-close-btn'],
+    [bgFitDialog, 'bg-fit-done-btn'],
+    [weekdaySettingsDialog, 'weekday-settings-close-btn'],
+    [categorySettingsDialog, 'category-settings-cancel-btn']
   ]) {
-    document.getElementById(closeBtnId).addEventListener('click', () => dialog.close());
+    document.getElementById(closeBtnId).addEventListener('click', () => {
+      beforeButtonClose?.();
+      dialog.close();
+    });
     dialog.addEventListener('click', (e) => {
       if (e.target === dialog) dialog.close();
     });
@@ -5250,16 +5049,6 @@
   openReadOtherCalendarBtn.addEventListener('click', () => {
     headerSettingsMenu.hidden = true;
     readOtherCalendarDialog.showModal();
-  });
-
-  readOtherCalendarCloseBtn.addEventListener('click', () => {
-    readOtherCalendarDialog.close();
-  });
-
-  readOtherCalendarDialog.addEventListener('click', (e) => {
-    if (e.target === readOtherCalendarDialog) {
-      readOtherCalendarDialog.close();
-    }
   });
 
   // --- Googleカレンダー連携（閲覧専用。取得した予定はこのアプリには保存しない） ---
@@ -5432,44 +5221,14 @@
     googleCalendarDialog.showModal();
   });
 
-  googleCalendarCloseBtn.addEventListener('click', () => {
-    googleCalendarDialog.close();
-  });
-
-  googleCalendarDialog.addEventListener('click', (e) => {
-    if (e.target === googleCalendarDialog) {
-      googleCalendarDialog.close();
-    }
-  });
-
   openBgPhotoDialogBtn.addEventListener('click', () => {
     headerSettingsMenu.hidden = true;
     if (!canWriteCalendarData()) return;
     bgPhotoSettingsDialog.showModal();
   });
 
-  bgPhotoSettingsCloseBtn.addEventListener('click', () => {
-    bgPhotoSettingsDialog.close();
-  });
-
   bgPhotoSettingsDialog.addEventListener('close', () => {
     bgSelectToken++;
-  });
-
-  bgPhotoSettingsDialog.addEventListener('click', (e) => {
-    if (e.target === bgPhotoSettingsDialog) {
-      bgPhotoSettingsDialog.close();
-    }
-  });
-
-  bgFitDoneBtn.addEventListener('click', () => {
-    bgFitDialog.close();
-  });
-
-  bgFitDialog.addEventListener('click', (e) => {
-    if (e.target === bgFitDialog) {
-      bgFitDialog.close();
-    }
   });
 
   weekdaySettingsBtn.addEventListener('click', () => {
@@ -5477,16 +5236,6 @@
     if (!canWriteCalendarData()) return;
     applyCalendarSettingsToInputs();
     weekdaySettingsDialog.showModal();
-  });
-
-  weekdaySettingsCloseBtn.addEventListener('click', () => {
-    weekdaySettingsDialog.close();
-  });
-
-  weekdaySettingsDialog.addEventListener('click', (e) => {
-    if (e.target === weekdaySettingsDialog) {
-      weekdaySettingsDialog.close();
-    }
   });
 
   weekStartSelect.addEventListener('change', () => {
@@ -5572,14 +5321,6 @@
     showCategorySettingsError('');
   });
 
-  categorySettingsCancelBtn.addEventListener('click', () => {
-    categorySettingsDialog.close();
-  });
-
-  categorySettingsDialog.addEventListener('click', (e) => {
-    if (e.target === categorySettingsDialog) categorySettingsDialog.close();
-  });
-
   categorySettingsForm.addEventListener('submit', async (e) => {
     e.preventDefault();
     if (!canWriteCalendarData() || categorySettingsSaveBtn.disabled) return;
@@ -5637,7 +5378,7 @@
   });
 
   // FirestoreはドキュメントごとにDB側のサイズ上限がある（約1MB）。
-  // 元画像のサイズに関わらず、保存前にブラウザ側で自動的に縮小・圧縮してこの上限に収める。
+  // 保存前にブラウザ側で縮小・圧縮し、サイズを上限より小さい目標値に近づける。
   const MAX_BG_IMAGE_BYTES = 900 * 1024;
   const MAX_BG_IMAGE_DIMENSION = 1600;
 
@@ -5677,7 +5418,7 @@
     canvas.height = height;
     canvas.getContext('2d').drawImage(img, 0, 0, width, height);
 
-    // 画質を段階的に下げながら、Firestoreのサイズ上限に収まるまで圧縮する
+    // サイズが目標値以下になるか、画質が下限のしきい値以下になるまで段階的に圧縮する。
     let quality = 0.85;
     let dataUrl = canvas.toDataURL('image/jpeg', quality);
     while (dataUrl.length > maxBytes && quality > 0.3) {
