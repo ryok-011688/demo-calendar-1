@@ -100,6 +100,16 @@
     margin-top: 8px;
   }
 
+  .calendar-offline-notice {
+    margin-bottom: 12px;
+    padding: 8px 12px;
+    border: 1px solid var(--accent);
+    border-radius: 8px;
+    background: var(--card-bg);
+    color: var(--text);
+    font-size: 0.9rem;
+  }
+
   .header-settings {
     position: absolute;
     /* ブラウザの端スワイプ操作などの判定領域と被らないよう、画面端から少し離す */
@@ -1236,6 +1246,7 @@
     background: transparent;
     color: inherit;
     font-size: 1.1rem;
+    line-height: 1;
     cursor: grab;
     touch-action: none;
   }
@@ -1803,6 +1814,7 @@
         </div>
       </div>
     </div>
+    <div class="calendar-offline-notice" id="calendar-offline-notice" role="status" hidden></div>
     <div class="calendar-access-notice" id="calendar-access-notice" hidden>
       <div id="calendar-access-message" role="status"></div>
       <button type="button" id="calendar-access-sign-in-btn">Googleでログイン</button>
@@ -2148,6 +2160,7 @@
   const LOCAL_BG_KEY = calendarId === null ? null : 'calendarBgImage:' + calendarId;
   const LOCAL_BG_FIT_KEY = calendarId === null ? null : 'calendarBgFit:' + calendarId;
   const LOCAL_SETTINGS_KEY = calendarId === null ? null : 'calendarSettings:' + calendarId;
+  const LAST_SYNCED_KEY = calendarId === null ? null : 'lastSynced:' + calendarId;
   const CATEGORY_FILTER_KEY = calendarId === null ? null : 'categoryFilter:' + calendarId;
   const MAX_CATEGORIES = 20;
   const CATEGORY_COLOR_PATTERN = /^#[0-9a-fA-F]{6}$/;
@@ -2162,8 +2175,8 @@
   let tasksCollection = null;
   let settingsDocRef = null;
   let calendarSettingsDocRef = null;
-  let localStoreReady = false;
-  let taskSnapshotReceived = false;
+  const receivedCalendarServerSnapshots = new Set();
+  let firestoreOffline = false;
   const DEFAULT_CALENDAR_SETTINGS = {
     weekStart: 0,
     weekdayColor: false,
@@ -2250,6 +2263,7 @@
   const authSignInBtn = document.getElementById('auth-sign-in-btn');
   const authStatus = document.getElementById('auth-status');
   const calendarAccessNotice = document.getElementById('calendar-access-notice');
+  const calendarOfflineNotice = document.getElementById('calendar-offline-notice');
   const calendarAccessMessage = document.getElementById('calendar-access-message');
   const calendarAccessSignInBtn = document.getElementById('calendar-access-sign-in-btn');
   const calendarMembershipStatus = document.getElementById('calendar-membership-status');
@@ -2309,8 +2323,40 @@
     }
   }
 
-  function persistLocal() {
-    localStorage.setItem(LOCAL_TASKS_KEY, JSON.stringify(tasks));
+  function saveCalendarCache(key, value) {
+    try {
+      if (value === null) localStorage.removeItem(key);
+      else localStorage.setItem(key, value);
+      return true;
+    } catch (err) {
+      console.warn('オフライン閲覧用のデータを保存できませんでした', key, err);
+      return false;
+    }
+  }
+
+  function isOfflineReadOnly() {
+    return calendarId !== null && (navigator.onLine === false || !db || firestoreOffline);
+  }
+
+  let lastOfflineWriteAlert = -Infinity;
+  function blockIfOffline() {
+    if (!isOfflineReadOnly()) return false;
+    if (performance.now() - lastOfflineWriteAlert >= 1500) {
+      alert('オフラインのため編集できません。ネットにつながってから操作してください。');
+      lastOfflineWriteAlert = performance.now();
+    }
+    return true;
+  }
+
+  function renderOfflineNotice() {
+    calendarOfflineNotice.hidden = !isOfflineReadOnly();
+    if (calendarOfflineNotice.hidden) return;
+    const syncedAt = new Date(localStorage.getItem(LAST_SYNCED_KEY) || '');
+    const lastSynced = Number.isNaN(syncedAt.getTime()) ? '不明' :
+      `${syncedAt.getMonth() + 1}/${syncedAt.getDate()} ${syncedAt.toLocaleTimeString('ja-JP', {
+        hour: '2-digit', minute: '2-digit', hourCycle: 'h23'
+      })}`;
+    calendarOfflineNotice.textContent = `オフラインのため表示のみです（最終同期: ${lastSynced}）`;
   }
 
   function alertCalendarWriteDenied() {
@@ -2320,15 +2366,21 @@
     lastCalendarWriteDeniedAlert = performance.now();
   }
 
+  let lastCalendarLoadingAlert = -Infinity;
   function canWriteCalendarData() {
-    if (calendarId === null) return false;
-    if (!db || (!calendarAccessDenied && !calendarAccessPending)) return true;
-    alertCalendarWriteDenied();
-    return false;
-  }
-
-  function isTaskStoreReady() {
-    return localStoreReady || taskSnapshotReceived;
+    if (calendarId === null || blockIfOffline()) return false;
+    if (calendarAccessDenied) {
+      alertCalendarWriteDenied();
+      return false;
+    }
+    if (calendarAccessPending || receivedCalendarServerSnapshots.size !== 3) {
+      if (performance.now() - lastCalendarLoadingAlert >= 1500) {
+        alert('データを読み込み中です。少し待ってからもう一度お試しください。');
+        lastCalendarLoadingAlert = performance.now();
+      }
+      return false;
+    }
+    return true;
   }
 
   function handleCalendarWriteError(err) {
@@ -2344,39 +2396,18 @@
   }
 
   async function createTask(data) {
-    if (tasksCollection) {
-      return tasksCollection.add(data).then(() => true, handleTaskWriteError);
-    } else {
-      tasks.push(Object.assign({ id: String(Date.now()) }, data));
-      persistLocal();
-      renderAll();
-    }
-    return true;
+    if (!canWriteCalendarData()) return false;
+    return tasksCollection.add(data).then(() => true, handleTaskWriteError);
   }
 
   async function patchTask(id, data) {
-    if (tasksCollection) {
-      return tasksCollection.doc(id).update(data).then(() => true, handleTaskWriteError);
-    } else {
-      const task = tasks.find(t => t.id === id);
-      if (task) {
-        Object.assign(task, data);
-        persistLocal();
-        renderAll();
-      }
-    }
-    return true;
+    if (!canWriteCalendarData()) return false;
+    return tasksCollection.doc(id).update(data).then(() => true, handleTaskWriteError);
   }
 
   async function removeTask(id) {
-    if (tasksCollection) {
-      return tasksCollection.doc(id).delete().then(() => true, handleTaskWriteError);
-    } else {
-      tasks = tasks.filter(t => t.id !== id);
-      persistLocal();
-      renderAll();
-    }
-    return true;
+    if (!canWriteCalendarData()) return false;
+    return tasksCollection.doc(id).delete().then(() => true, handleTaskWriteError);
   }
 
   // Firebase設定（Firebase Console の「プロジェクトの設定」から取得したWebアプリ用の値）
@@ -2394,6 +2425,7 @@
   let firestoreDbInstance = null;
   let firestoreWaitForPendingWrites = null;
   let firestoreSdk = null;
+  let authInitialized = false;
   let currentUser = null;
   let userProfileSession = null;
   const CALENDAR_ID_PATTERN = /^[A-Za-z0-9_-]{1,64}$/;
@@ -2473,7 +2505,7 @@
       };
     } catch (err) {
       if (calendarId === null) console.warn(err?.code || err?.name);
-      else console.warn('Firebaseへの接続に失敗しました。ローカル保存のみで動作します。', err);
+      else console.warn('Firebaseへの接続に失敗しました。オフライン閲覧モードで動作します。', err);
       return null;
     }
   }
@@ -2485,22 +2517,45 @@
       return;
     }
     // ローカルのキャッシュでまず即座に描画し、同期ストアが使えるかは後から確認する
-    tasks = JSON.parse(localStorage.getItem(LOCAL_TASKS_KEY)) || [];
-    applyCalendarSettingsToInputs();
-    applyHeaderColor();
-    renderWeekdayRow();
-    renderAll();
+    function renderInitialCalendar() {
+      applyCalendarSettingsToInputs();
+      applyHeaderColor();
+      renderWeekdayRow();
+      renderAll();
+    }
+    try {
+      tasks = JSON.parse(localStorage.getItem(LOCAL_TASKS_KEY)) || [];
+      applyCalendarBg(localStorage.getItem(LOCAL_BG_KEY));
+      lastSyncedBgFit = normalizeBgFit(JSON.parse(localStorage.getItem(LOCAL_BG_FIT_KEY)));
+      applyCalendarBgFit(lastSyncedBgFit);
+      const savedSettings = localStorage.getItem(LOCAL_SETTINGS_KEY);
+      if (savedSettings) {
+        calendarSettings = Object.assign({}, DEFAULT_CALENDAR_SETTINGS, JSON.parse(savedSettings));
+        calendarSettings.categories = normalizeCategories(calendarSettings.categories);
+      }
+      renderInitialCalendar();
+    } catch (err) {
+      console.warn('オフライン閲覧用のデータを読み込めませんでした', err);
+      clearCalendarCache();
+      tasks = [];
+      calendarSettings = Object.assign({}, DEFAULT_CALENDAR_SETTINGS);
+      lastSyncedBgFit = DEFAULT_BG_FIT;
+      try {
+        applyCalendarBg(null);
+        applyCalendarBgFit(DEFAULT_BG_FIT);
+        renderInitialCalendar();
+      } catch (renderError) {
+        console.warn('カレンダーの初期描画に失敗しました', renderError);
+      }
+    }
 
-    const resolvedDb = await connectFirebase();
-
-    if (resolvedDb) {
-      db = resolvedDb;
+    if (navigator.onLine !== false) db = await connectFirebase();
+    if (db) {
       tasksCollection = db.collection('calendars/' + calendarId + '/tasks');
       settingsDocRef = db.doc('calendars/' + calendarId + '/settings/calendarBg');
       calendarSettingsDocRef = db.doc('calendars/' + calendarId + '/settings/calendarDisplay');
-    } else {
-      localStoreReady = true;
     }
+    renderOfflineNotice();
   }
 
   function renderCalendarAccessNotice() {
@@ -2515,25 +2570,38 @@
   function clearCalendarBackground() {
     bgSelectToken++;
     applyCalendarBg(null);
-    localStorage.removeItem(LOCAL_BG_KEY);
     calendarBgInput.value = '';
   }
 
+  function clearCalendarCache() {
+    for (const key of [LOCAL_TASKS_KEY, LOCAL_BG_KEY, LOCAL_BG_FIT_KEY, LOCAL_SETTINGS_KEY, LAST_SYNCED_KEY]) {
+      saveCalendarCache(key, null);
+    }
+  }
+
+  function clearAllCalendarCaches() {
+    const prefixes = ['tasks:', 'calendarBgImage:', 'calendarBgFit:', 'calendarSettings:', 'lastSynced:'];
+    for (let i = localStorage.length - 1; i >= 0; i--) {
+      const key = localStorage.key(i);
+      if (key !== null && prefixes.some(prefix => key.startsWith(prefix))) saveCalendarCache(key, null);
+    }
+  }
+
   function clearInaccessibleCalendarData() {
-    taskSnapshotReceived = false;
+    receivedCalendarServerSnapshots.clear();
     tasks = [];
     pendingTaskOrders.clear();
-    localStorage.removeItem(LOCAL_TASKS_KEY);
     clearCalendarBackground();
-    localStorage.removeItem(LOCAL_BG_FIT_KEY);
+    lastSyncedBgFit = DEFAULT_BG_FIT;
     applyCalendarBgFit(DEFAULT_BG_FIT);
     clearTimeout(bgFitSyncTimer);
     bgFitSyncTimer = null;
     pendingBgFit = null;
-    calendarSettings = Object.assign({}, calendarSettings, {
-      categories: DEFAULT_CALENDAR_SETTINGS.categories.map(category => Object.assign({}, category))
-    });
-    applyCategorySettingsToInputs();
+    calendarSettings = Object.assign({}, DEFAULT_CALENDAR_SETTINGS);
+    applyCalendarSettingsToInputs();
+    applyHeaderColor();
+    renderWeekdayRow();
+    renderOfflineNotice();
     categorySettingsRows.replaceChildren();
     categorySettingsSnapshot = undefined;
 
@@ -2553,7 +2621,7 @@
 
   function subscribeCalendarData() {
     if (!db) return;
-    taskSnapshotReceived = false;
+    receivedCalendarServerSnapshots.clear();
     const generation = ++calendarSubscriptionGeneration;
     clearTimeout(calendarRetryTimer);
     calendarRetryTimer = null;
@@ -2573,8 +2641,18 @@
       calendarSubscriptions.push(ref.onSnapshot(
         (snap) => {
           if (!isCurrent() || calendarDataFailed) return;
+          const { fromCache, hasPendingWrites } = snap.metadata;
+          if (ref === tasksCollection && (!fromCache || receivedCalendarServerSnapshots.has(ref))) {
+            if (firestoreOffline !== fromCache) {
+              firestoreOffline = fromCache;
+              renderOfflineNotice();
+            }
+          }
+          if (!fromCache) receivedCalendarServerSnapshots.add(ref);
+          // 接続前の空のキャッシュや切断中の通知で、最後に表示したデータを上書きしない。
+          if (fromCache && (isOfflineReadOnly() || (!receivedSnapshot && !hasPendingWrites))) return;
           // 認証変更後や復帰時は、キャッシュを表示せず3件ともサーバーの応答を待つ。
-          if (calendarAccessPending && (snap.metadata.fromCache || calendarRetryTimer !== null)) return;
+          if (calendarAccessPending && (fromCache || calendarRetryTimer !== null)) return;
           if (!receivedSnapshot) {
             receivedSnapshot = true;
             remainingSubscriptions--;
@@ -2615,18 +2693,24 @@
           serverSnapshots.clear();
           calendarAccessPending = false;
           calendarAccessDenied = true;
+          clearCalendarCache();
           clearInaccessibleCalendarData();
           renderCalendarAccessNotice();
           // メンバー追加の通知が購読エラーより先に届いた場合も、一度だけ再購読する。
           if (calendarMembershipGained) subscribeCalendarData();
         },
-        { includeMetadataChanges: waitForServer }
+        { includeMetadataChanges: true }
       ));
     }
 
     subscribeData(tasksCollection, (snap) => {
       tasks = snap.docs.map(d => Object.assign({ id: d.id }, d.data()));
-      taskSnapshotReceived = true;
+      if (!snap.metadata.fromCache && !snap.metadata.hasPendingWrites) {
+        if (saveCalendarCache(LOCAL_TASKS_KEY, JSON.stringify(tasks))) {
+          saveCalendarCache(LAST_SYNCED_KEY, new Date().toISOString());
+        }
+        if (isOfflineReadOnly()) renderOfflineNotice();
+      }
       renderAll();
     }, '同期エラー:');
 
@@ -2635,9 +2719,11 @@
       if (snap.exists) {
         const data = snap.data();
         applyCalendarBg(data.dataUrl || null);
+        const confirmed = !snap.metadata.fromCache && !snap.metadata.hasPendingWrites;
+        if (confirmed) saveCalendarCache(LOCAL_BG_KEY, data.dataUrl || null);
         if (data.fit) {
           applyCalendarBgFit(data.fit);
-          saveCalendarBgFitLocal(data.fit);
+          if (confirmed) saveCalendarBgFitLocal(data.fit);
         }
       }
     }, '背景写真の同期エラー:');
@@ -2648,7 +2734,10 @@
         calendarSettings = Object.assign({}, DEFAULT_CALENDAR_SETTINGS, snap.data());
         calendarSettings.categories = normalizeCategories(calendarSettings.categories);
         applyCalendarSettingsToInputs();
-        if (!snap.metadata.fromCache && !snap.metadata.hasPendingWrites) pruneCategoryFilter();
+        if (!snap.metadata.fromCache && !snap.metadata.hasPendingWrites) {
+          saveCalendarCache(LOCAL_SETTINGS_KEY, JSON.stringify(calendarSettings));
+          pruneCategoryFilter();
+        }
         applyHeaderColor();
         renderWeekdayRow();
         renderAll();
@@ -3115,7 +3204,7 @@
 
   async function initAuth() {
     function notifyInviteConnectionError() {
-      if (pendingInviteId !== null) alert('通信できないため招待を受け付けられませんでした');
+      if (pendingInviteId !== null && !isOfflineReadOnly()) alert('通信できないため招待を受け付けられませんでした');
     }
     if (!firebaseAppInstance) {
       if (calendarId === null) showCalendarWelcomeStatus(WELCOME_CONNECTION_ERROR);
@@ -3154,7 +3243,10 @@
       const provider = new GoogleAuthProvider();
 
       onAuthStateChanged(auth, (user) => {
-        if (firstAuthState) clearTimeout(authStateTimer);
+        if (firstAuthState) {
+          clearTimeout(authStateTimer);
+          authInitialized = true;
+        }
         const authChanged = firstAuthState || currentUser?.uid !== user?.uid;
         const leavingUser = !firstAuthState && authChanged && !!currentUser;
         currentUser = user;
@@ -3166,6 +3258,7 @@
           ? `ログイン中: ${currentUser.displayName || currentUser.email || 'Googleアカウント'}`
           : '';
         if (authChanged) {
+          if (leavingUser) clearAllCalendarCaches();
           userProfileSession?.unsubscribe?.();
           userProfileSession = null;
           openCalendarSwitchBtn.disabled = true;
@@ -3478,15 +3571,11 @@
     calendarBg.style.backgroundImage = dataUrl ? `url("${dataUrl}")` : 'none';
   }
 
-  const savedCalendarBg = calendarId === null ? null : localStorage.getItem(LOCAL_BG_KEY);
-  if (savedCalendarBg) {
-    applyCalendarBg(savedCalendarBg);
-  }
-
   const DEFAULT_BG_FIT = { size: 'contain', scale: 100, position: 'center' };
   const BG_SIZE_VALUES = ['contain', 'cover', 'stretch', 'custom'];
   const BG_POSITION_VALUES = ['center', 'top', 'bottom', 'left', 'right'];
   let currentBgFit = Object.assign({}, DEFAULT_BG_FIT);
+  let lastSyncedBgFit = DEFAULT_BG_FIT;
 
   function normalizeBgFit(fit) {
     const f = Object.assign({}, DEFAULT_BG_FIT, fit || {});
@@ -3516,30 +3605,8 @@
   }
 
   function saveCalendarBgFitLocal(fit) {
-    try {
-      localStorage.setItem(LOCAL_BG_FIT_KEY, JSON.stringify(fit));
-    } catch (err) {
-      console.warn('背景の表示設定の保存に失敗しました', err);
-    }
-  }
-
-  if (calendarId !== null) {
-    try {
-      const savedFit = localStorage.getItem(LOCAL_BG_FIT_KEY);
-      applyCalendarBgFit(savedFit ? JSON.parse(savedFit) : DEFAULT_BG_FIT);
-    } catch (err) {
-      applyCalendarBgFit(DEFAULT_BG_FIT);
-    }
-  }
-
-  const savedCalendarSettings = calendarId === null ? null : localStorage.getItem(LOCAL_SETTINGS_KEY);
-  if (savedCalendarSettings) {
-    try {
-      calendarSettings = Object.assign({}, calendarSettings, JSON.parse(savedCalendarSettings));
-      calendarSettings.categories = normalizeCategories(calendarSettings.categories);
-    } catch (err) {
-      console.warn('曜日設定の読み込みに失敗しました', err);
-    }
+    lastSyncedBgFit = normalizeBgFit(fit);
+    saveCalendarCache(LOCAL_BG_FIT_KEY, JSON.stringify(lastSyncedBgFit));
   }
 
   const WEEKDAY_NAMES_JA = ['日', '月', '火', '水', '木', '金', '土'];
@@ -3772,9 +3839,6 @@
     const changesCategories = 'categories' in patch;
     const previousSettings = calendarSettings;
     const nextSettings = Object.assign({}, calendarSettings, patch);
-    if (changesCategories && !calendarSettingsDocRef) {
-      localStorage.setItem(LOCAL_SETTINGS_KEY, JSON.stringify(nextSettings));
-    }
     calendarSettings = nextSettings;
     applyCalendarSettingsToInputs();
     applyHeaderColor();
@@ -3782,21 +3846,17 @@
     if (changesCategories) renderAll();
     else renderCalendar();
 
-    if (calendarSettingsDocRef) {
-      try {
-        await calendarSettingsDocRef.set(nextSettings);
-      } catch (err) {
-        console.warn('曜日設定の同期に失敗しました', err);
-        handleCalendarWriteError(err);
-        if (changesCategories && calendarSettings === nextSettings) {
-          calendarSettings = previousSettings;
-          applyCategorySettingsToInputs();
-          renderAll();
-        }
-        return false;
+    try {
+      await calendarSettingsDocRef.set(patch, { merge: true });
+    } catch (err) {
+      console.warn('曜日設定の同期に失敗しました', err);
+      handleCalendarWriteError(err);
+      if (changesCategories && calendarSettings === nextSettings) {
+        calendarSettings = previousSettings;
+        applyCategorySettingsToInputs();
+        renderAll();
       }
-    } else if (!changesCategories) {
-      localStorage.setItem(LOCAL_SETTINGS_KEY, JSON.stringify(calendarSettings));
+      return false;
     }
     if (changesCategories && !calendarAccessDenied && !calendarAccessPending) pruneCategoryFilter();
     return true;
@@ -3858,6 +3918,10 @@
     item.draggable = true;
     item.addEventListener('dragstart', (e) => {
       e.stopPropagation();
+      if (blockIfOffline()) {
+        e.preventDefault();
+        return;
+      }
       e.dataTransfer.setData('text/plain', String(t.id));
       e.dataTransfer.effectAllowed = 'move';
     });
@@ -4077,7 +4141,7 @@
       const reorderHandle = document.createElement('button');
       reorderHandle.type = 'button';
       reorderHandle.className = 'reorder-handle';
-      reorderHandle.textContent = '⋮⋮';
+      reorderHandle.textContent = '⇅';
       reorderHandle.title = 'ドラッグして並べ替え';
       reorderHandle.setAttribute('aria-label', reorderHandle.title);
       reorderHandle.addEventListener('click', (e) => e.stopPropagation());
@@ -4310,39 +4374,17 @@
   }
 
   async function toggleTask(id, completed) {
-    if (!isTaskStoreReady() || !canWriteCalendarData()) {
+    if (!canWriteCalendarData()) {
       renderTasks();
       return;
     }
     const task = tasks.find(t => t.id === id);
     if (!task) return;
 
-    const dateStr = selectedDate;
-    if (tasksCollection) {
-      if (!task.repeat) return patchTask(id, { completed });
-
-      const { FieldPath, deleteField } = firestoreSdk;
-      return tasksCollection.doc(id).update(new FieldPath('completedDates', dateStr), completed ? true : deleteField())
-        .catch(handleTaskWriteError);
-    }
-
-    const field = task.repeat ? 'completedDates' : 'completed';
-    const previousValue = task[field];
-    if (task.repeat) {
-      task.completedDates = Object.assign({}, previousValue);
-      if (completed) task.completedDates[dateStr] = true;
-      else delete task.completedDates[dateStr];
-    } else {
-      task.completed = completed;
-    }
-    try {
-      persistLocal();
-    } catch (err) {
-      if (previousValue === undefined) delete task[field];
-      else task[field] = previousValue;
-      throw err;
-    }
-    renderAll();
+    if (!task.repeat) return patchTask(id, { completed });
+    const { FieldPath, deleteField } = firestoreSdk;
+    return tasksCollection.doc(id).update(new FieldPath('completedDates', selectedDate), completed ? true : deleteField())
+      .catch(handleTaskWriteError);
   }
 
   function deleteTask(id) {
@@ -4490,6 +4532,7 @@
   });
 
   calendarGrid.addEventListener('dragover', (e) => {
+    if (isOfflineReadOnly()) return;
     const cell = e.target.closest('.day-cell');
     if (!cell || cell.classList.contains('empty')) return;
     e.preventDefault();
@@ -4559,6 +4602,7 @@
   });
 
   dayActionEditBtn.addEventListener('click', () => {
+    if (blockIfOffline()) return;
     const dayTasks = tasks.filter(t => taskOccursOnDate(t, dayActionDate) && isTaskVisibleByCategory(t));
     if (dayTasks.length === 1) {
       dayActionDialog.close();
@@ -4593,8 +4637,7 @@
 
   // --- ドラッグハンドルで選択日のタスクを並べ替え ---
   function canReorderTasks() {
-    return isTaskStoreReady()
-      && !userProfileSession?.switchingCalendar && canWriteCalendarData();
+    return canWriteCalendarData() && !userProfileSession?.switchingCalendar;
   }
 
   async function saveTaskOrder(dateStr) {
@@ -4606,41 +4649,22 @@
       return;
     }
 
-    const collection = tasksCollection;
-    if (collection) {
-      const updates = orderedTasks.map((task, order) => [`${task.id}|${dateStr}`, { id: task.id, order }]);
-      for (const [key, update] of updates) pendingTaskOrders.set(key, update);
-      renderAll();
-      let failed = false;
-      try {
-        const { FieldPath } = firestoreSdk;
-        const fieldPath = new FieldPath('dayOrders', dateStr);
-        await collection.updateBatch(updates.map(([, { id, order }]) => [id, fieldPath, order]));
-      } catch (err) {
-        failed = true;
-        if (!handleCalendarWriteError(err)) console.warn('タスクの並び順の保存に失敗しました', err);
-      }
-      for (const [key, update] of updates) {
-        if (pendingTaskOrders.get(key) === update) pendingTaskOrders.delete(key);
-      }
-      if (failed) renderAll();
-      return;
-    }
-
-    const previousOrders = orderedTasks.map(task => task.dayOrders);
-    orderedTasks.forEach((task, order) => {
-      task.dayOrders = Object.assign({}, task.dayOrders, { [dateStr]: order });
-    });
-    try {
-      persistLocal();
-    } catch (err) {
-      orderedTasks.forEach((task, index) => {
-        if (previousOrders[index] === undefined) delete task.dayOrders;
-        else task.dayOrders = previousOrders[index];
-      });
-      console.warn('タスクの並び順の保存に失敗しました', err);
-    }
+    const updates = orderedTasks.map((task, order) => [`${task.id}|${dateStr}`, { id: task.id, order }]);
+    for (const [key, update] of updates) pendingTaskOrders.set(key, update);
     renderAll();
+    let failed = false;
+    try {
+      const { FieldPath } = firestoreSdk;
+      const fieldPath = new FieldPath('dayOrders', dateStr);
+      await tasksCollection.updateBatch(updates.map(([, { id, order }]) => [id, fieldPath, order]));
+    } catch (err) {
+      failed = true;
+      if (!handleCalendarWriteError(err)) console.warn('タスクの並び順の保存に失敗しました', err);
+    }
+    for (const [key, update] of updates) {
+      if (pendingTaskOrders.get(key) === update) pendingTaskOrders.delete(key);
+    }
+    if (failed) renderAll();
   }
 
   function positionReorderedTask(clientY) {
@@ -4855,6 +4879,7 @@
     clearTouchPressTimer();
     touchPressTimer = setTimeout(() => {
       touchPressTimer = null;
+      if (blockIfOffline()) return;
       startTouchDrag(li, taskText, startX, startY);
     }, LONG_PRESS_MS);
 
@@ -5285,6 +5310,7 @@
     deleteBtn.className = 'edit-cancel-btn';
     deleteBtn.textContent = '削除';
     deleteBtn.addEventListener('click', () => {
+      if (blockIfOffline()) return;
       if (!confirm('このカテゴリの予定は未分類として表示されます。')) return;
       row.remove();
       categorySettingsAddBtn.disabled = false;
@@ -5309,6 +5335,7 @@
   });
 
   categorySettingsAddBtn.addEventListener('click', () => {
+    if (blockIfOffline()) return;
     if (categorySettingsRows.children.length >= MAX_CATEGORIES) return;
     const usedIds = new Set(calendarSettings.categories.map(category => category.id));
     for (const row of categorySettingsRows.children) usedIds.add(row.dataset.categoryId);
@@ -5324,10 +5351,6 @@
   categorySettingsForm.addEventListener('submit', async (e) => {
     e.preventDefault();
     if (!canWriteCalendarData() || categorySettingsSaveBtn.disabled) return;
-    if (!calendarSettingsDocRef && !localStoreReady) {
-      showCategorySettingsError('接続を準備中です。少し待ってからもう一度お試しください。');
-      return;
-    }
     if (categorySettingsSnapshot !== JSON.stringify(calendarSettings.categories)) {
       showCategorySettingsError('他の端末でカテゴリが変更されました。いったん閉じて開き直してください。');
       return;
@@ -5448,29 +5471,20 @@
     if (token !== bgSelectToken || !bgPhotoSettingsDialog.open) return;
     if (!canWriteCalendarData()) return;
 
-    if (settingsDocRef) {
-      try {
-        await settingsDocRef.set({ dataUrl }, { merge: true });
-      } catch (err) {
-        console.warn('背景写真の同期に失敗しました', err);
-        if (!handleCalendarWriteError(err)) {
-          alert('背景写真の保存に失敗しました。時間をおいて再度お試しください。');
-        }
-        return;
+    try {
+      await settingsDocRef.set({ dataUrl }, { merge: true });
+    } catch (err) {
+      console.warn('背景写真の同期に失敗しました', err);
+      if (!handleCalendarWriteError(err)) {
+        alert('背景写真の保存に失敗しました。時間をおいて再度お試しください。');
       }
-    } else {
-      try {
-        localStorage.setItem(LOCAL_BG_KEY, dataUrl);
-      } catch (err) {
-        console.warn('背景画像の保存に失敗しました（サイズが大きすぎる可能性があります）', err);
-        alert('背景写真の保存に失敗しました。画像が大きすぎる可能性があります。時間をおいて再度お試しください。');
-        return;
-      }
+      return;
     }
     if (token !== bgSelectToken || !bgPhotoSettingsDialog.open) return;
 
     applyCalendarBg(dataUrl);
     bgPhotoSettingsDialog.close();
+    if (isOfflineReadOnly()) return;
     applyCalendarBgFit(currentBgFit);
     bgFitDialog.showModal();
   });
@@ -5483,6 +5497,10 @@
     bgFitSyncTimer = null;
     const fit = pendingBgFit;
     pendingBgFit = null;
+    if (blockIfOffline()) {
+      applyCalendarBgFit(lastSyncedBgFit);
+      return;
+    }
     if (!canWriteCalendarData()) return;
     settingsDocRef.set({ fit }, { merge: true }).catch((err) => {
       console.warn('背景の表示設定の同期に失敗しました', err);
@@ -5497,13 +5515,10 @@
     }
     const fit = normalizeBgFit(Object.assign({}, currentBgFit, patch));
     applyCalendarBgFit(fit);
-    saveCalendarBgFitLocal(fit);
-    if (settingsDocRef) {
-      // スライダー操作中に書き込みが連続しないよう少し待ってから同期する
-      clearTimeout(bgFitSyncTimer);
-      pendingBgFit = fit;
-      bgFitSyncTimer = setTimeout(syncPendingCalendarBgFit, 400);
-    }
+    // スライダー操作中に書き込みが連続しないよう少し待ってから同期する
+    clearTimeout(bgFitSyncTimer);
+    pendingBgFit = fit;
+    bgFitSyncTimer = setTimeout(syncPendingCalendarBgFit, 400);
   }
 
   bgSizeSelect.addEventListener('change', () => {
@@ -5522,18 +5537,39 @@
     if (!canWriteCalendarData()) return;
     clearCalendarBackground();
 
-    if (settingsDocRef) {
-      try {
-        await settingsDocRef.set({ dataUrl: null }, { merge: true });
-      } catch (err) {
-        console.warn('背景写真のリセットに失敗しました', err);
-        handleCalendarWriteError(err);
-      }
+    try {
+      await settingsDocRef.set({ dataUrl: null }, { merge: true });
+    } catch (err) {
+      console.warn('背景写真のリセットに失敗しました', err);
+      handleCalendarWriteError(err);
     }
 
     bgPhotoSettingsDialog.close();
   });
 
+  if (calendarId !== null) {
+    window.addEventListener('offline', () => {
+      renderOfflineNotice();
+      clearDragOverCells();
+      cancelTouchDrag(taskList.querySelector('.dragging-source'));
+      finishTaskReorder(false);
+      if (bgFitSyncTimer !== null) {
+        clearTimeout(bgFitSyncTimer);
+        bgFitSyncTimer = null;
+        pendingBgFit = null;
+        applyCalendarBgFit(lastSyncedBgFit);
+      }
+    });
+    window.addEventListener('online', () => {
+      if (db && authInitialized) renderOfflineNotice();
+      else location.reload();
+    });
+  }
+  if ('serviceWorker' in navigator && window.isSecureContext && location.protocol !== 'file:') {
+    navigator.serviceWorker.register('./sw.js').catch((err) => {
+      console.warn('Service Workerの登録に失敗しました', err);
+    });
+  }
   initStore().then(initAuth);
 </script>
 </body>
